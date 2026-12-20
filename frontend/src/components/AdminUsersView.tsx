@@ -1,0 +1,334 @@
+import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, RefreshCw, UserPlus, Users } from 'lucide-react';
+import type { UserProfile } from '../types/domain';
+import { apiClient } from '../services/apiClient';
+
+interface AdminUsersViewProps {
+  token: string;
+  users: UserProfile[];
+  loading: boolean;
+  onRefresh: () => void;
+}
+
+export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
+  token,
+  users,
+  loading,
+  onRefresh,
+}) => {
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'admin' | 'facilitator'>('facilitator');
+  const [password, setPassword] = useState('');
+  const [bulkText, setBulkText] = useState('');
+  const [bulkPassword, setBulkPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const handleAddUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMessage('');
+    setError('');
+    setSaving(true);
+    try {
+      await apiClient.upsertUser(token, {
+        email,
+        name,
+        role,
+        active: true,
+        password: password || undefined,
+      });
+      setMessage(`Saved account for ${email}.`);
+      setEmail('');
+      setName('');
+      setPassword('');
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save user.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleActive = async (u: UserProfile) => {
+    setMessage('');
+    setError('');
+    try {
+      await apiClient.upsertUser(token, {
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        active: !u.active,
+      });
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update user status.');
+    }
+  };
+
+  const handleResetPassword = async (u: UserProfile) => {
+    const newPass = window.prompt(`Enter a new temporary password for ${u.name} (min 6 characters):`);
+    if (!newPass) return;
+    if (newPass.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    setMessage('');
+    setError('');
+    try {
+      await apiClient.upsertUser(token, {
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        active: u.active,
+        password: newPass,
+      });
+      setMessage(`Password updated for ${u.email}.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset password.');
+    }
+  };
+
+  const handleBulkCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setBulkText(text);
+    e.target.value = '';
+  };
+
+  const handleImportSeedDirectory = async () => {
+    setMessage('');
+    setError('');
+    if (bulkPassword.length < 6) {
+      setError('Enter a temporary password (at least 6 characters) before importing.');
+      return;
+    }
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const parsed: Array<{ email: string; name: string; role: 'admin' | 'facilitator' }> = [];
+    for (const line of lines) {
+      const parts = line.split(',').map((p) => p.replace(/^"|"$/g, '').trim());
+      if (!parts[0] || parts[0].toLowerCase() === 'email') continue;
+      parsed.push({
+        email: parts[0].toLowerCase(),
+        name: parts[1] || parts[0].split('@')[0],
+        role: (parts[2] || '').toLowerCase() === 'admin' ? 'admin' : 'facilitator',
+      });
+    }
+    if (parsed.length === 0) {
+      setError('Paste rows (email, name, role) or choose a CSV file first.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiClient.bulkAddUsers(token, parsed, bulkPassword);
+      setMessage(`Imported ${res.added} accounts (${res.skipped} already existed). Ask users to change their password after sign-in.`);
+      setBulkPassword('');
+      setBulkText('');
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk import failed.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="w-full max-w-[1040px] mx-auto space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form onSubmit={handleAddUser} className="vv-card p-5 space-y-3.5">
+          <div className="flex items-center gap-2">
+            <UserPlus className="w-4 h-4 text-[#006BB8]" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-[#0A1B2C]">Add / Update User</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="usr-name" className="block text-xs font-medium text-[#243647] mb-1">Full name</label>
+              <input
+                id="usr-name"
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Priya S"
+                className="vv-input py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="usr-role" className="block text-xs font-medium text-[#243647] mb-1">Role</label>
+              <select
+                id="usr-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'admin' | 'facilitator')}
+                className="vv-input py-2 text-sm"
+              >
+                <option value="facilitator">Facilitator</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="usr-email" className="block text-xs font-medium text-[#243647] mb-1">Email</label>
+            <input
+              id="usr-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@vidhyavidhai.org"
+              className="vv-input py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="usr-pass" className="block text-xs font-medium text-[#243647] mb-1">
+              Initial / Reset Password (min 6 chars)
+            </label>
+            <input
+              id="usr-pass"
+              type="text"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Temporary password"
+              className="vv-input py-2 text-sm"
+            />
+          </div>
+          <button type="submit" disabled={saving} className="vv-btn-primary text-sm w-full">
+            Save User
+          </button>
+        </form>
+
+        <div className="vv-card p-5 space-y-3.5">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[#006BB8]" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-[#0A1B2C]">
+              Bulk Import Users (CSV)
+            </h2>
+          </div>
+          <p className="text-xs text-[#33475B]">
+            Upload <code>users-seed.csv</code> (or paste <code>email, name, role</code> lines) to add all facilitators in one click. Existing accounts with passwords are skipped.
+          </p>
+          <input
+            type="file"
+            accept=".csv,text/csv,text/plain"
+            onChange={handleBulkCsvFile}
+            className="block w-full text-xs text-[#243647] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-[#C7BEA7] file:bg-white file:text-xs file:font-medium hover:file:bg-[#F5F2E9] cursor-pointer"
+          />
+          <textarea
+            rows={3}
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            placeholder={'priya@vidhyavidhai.org, Priya S, facilitator\nadmin@vidhyavidhai.org, Admin, admin'}
+            className="vv-input py-2 text-xs font-mono"
+          />
+          <div>
+            <label htmlFor="bulk-pass" className="block text-xs font-medium text-[#243647] mb-1">
+              Temporary password for imported users
+            </label>
+            <input
+              id="bulk-pass"
+              type="text"
+              value={bulkPassword}
+              onChange={(e) => setBulkPassword(e.target.value)}
+              placeholder="e.g. set a shared temp password"
+              className="vv-input py-2 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleImportSeedDirectory}
+            className="vv-btn-accent text-sm w-full"
+          >
+            Import Missing Accounts
+          </button>
+          <p className="text-[11px] text-[#5F7082]">
+            Passwords are always salted and hashed inside Google Sheets — never stored as plain text.
+          </p>
+        </div>
+      </div>
+
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-[#BE123C]/30 bg-[#FFF1F2] px-4 py-2.5 text-sm text-[#9F1239]">
+          <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {message && (
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-[#047857]/30 bg-[#ECFDF5] px-4 py-2.5 text-sm text-[#065F46]">
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{message}</span>
+        </div>
+      )}
+
+      <div className="vv-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-[#0A1B2C]">Accounts ({users.length})</h2>
+          <button type="button" onClick={onRefresh} disabled={loading} className="vv-btn-secondary text-xs py-1.5 px-3">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Refresh
+          </button>
+        </div>
+
+        <div className="vv-table-wrapper rounded-xl border border-[#DFD7C2]" tabIndex={0} role="region" aria-label="User accounts">
+          <table className="vv-table">
+            <thead>
+              <tr>
+                <th>Name & Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Last Login</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.email}>
+                  <th>
+                    <div className="font-medium text-[#0A1B2C]">{u.name}</div>
+                    <div className="text-xs font-normal text-[#33475B]">{u.email}</div>
+                  </th>
+                  <td data-label="Role">
+                    <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${u.role === 'admin' ? 'bg-[#E8F6FF] text-[#006BB8]' : 'bg-[#F5F2E9] text-[#243647]'}`}>
+                      {u.role}
+                    </span>
+                  </td>
+                  <td data-label="Status">
+                    <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${u.active ? 'bg-[#ECFDF5] text-[#047857]' : 'bg-[#FFF1F2] text-[#BE123C]'}`}>
+                      {u.active ? 'Active' : 'Disabled'}
+                    </span>
+                  </td>
+                  <td data-label="Last Login" className="text-xs text-[#33475B] vv-num">
+                    {u.lastLoginAt || 'Never'}
+                  </td>
+                  <td data-label="Actions">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleResetPassword(u)}
+                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
+                      >
+                        Reset pwd
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(u)}
+                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
+                      >
+                        {u.active ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
