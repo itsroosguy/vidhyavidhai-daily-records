@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
+import { Download, FileSpreadsheet, FolderOpen, RefreshCw, Search } from 'lucide-react';
 import { DISTRICT_OPTIONS } from '../config/defaults';
 import type { DailyRecord, RecordFilters } from '../types/domain';
 import { downloadCsvExport, downloadExcelExport } from '../services/exportService';
@@ -259,6 +259,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <th>District</th>
                   <th>Duration</th>
                   <th>Voice Recordings</th>
+                  <th>Drive Files</th>
                   <th>Remarks</th>
                   <th>Submitted (IST)</th>
                 </tr>
@@ -281,6 +282,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <td data-label="District">{rec.district}</td>
                     <td data-label="Duration" className="vv-num font-medium">{rec.duration}</td>
                     <td data-label="Recordings" className="vv-num font-semibold">{rec.voiceCount}</td>
+                    <td data-label="Drive Files">
+                      {rec.uploadFolderUrl ? (
+                        <a
+                          href={rec.uploadFolderUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#006BB8] underline vv-num"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                          {rec.uploadedFiles || 0}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-[#5F7082]">—</span>
+                      )}
+                    </td>
                     <td data-label="Remarks" className="text-xs text-[#33475B] max-w-[220px] truncate">
                       {rec.remarks || '—'}
                     </td>

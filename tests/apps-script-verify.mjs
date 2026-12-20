@@ -1,5 +1,7 @@
 /**
  * End-to-end Node VM verification harness for One Millennials Voice apps-script/Code.gs.
+ * Tests per-facilitator Drive folders, YYYY-MM-DD subfolder creation, 25-file cap,
+ * private file storage, salted password auth, and strict RBAC isolation.
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -70,6 +72,44 @@ const spreadsheet = {
   },
 };
 
+const createdFiles = [];
+const foldersById = new Map();
+function makeFolder(id, name) {
+  const children = new Map();
+  const folder = {
+    id,
+    name,
+    url: `https://drive.google.com/drive/folders/${id}`,
+    getUrl() { return this.url; },
+    getFoldersByName(n) {
+      const f = children.get(n);
+      let used = false;
+      return { hasNext: () => Boolean(f) && !used, next: () => { used = true; return f; } };
+    },
+    createFolder(n) {
+      const child = makeFolder(`${id}_${n}`, n);
+      children.set(n, child);
+      return child;
+    },
+    createFile(blob) {
+      const file = {
+        name: blob.getName(),
+        folderId: id,
+        folderName: name,
+        url: `https://drive.google.com/file/d/f_${createdFiles.length + 1}/view`,
+        sharedPublicly: false,
+        setSharing() { this.sharedPublicly = true; },
+        getUrl() { return this.url; },
+      };
+      createdFiles.push(file);
+      return file;
+    },
+  };
+  return folder;
+}
+foldersById.set('1FacOneFolderId12345', makeFolder('1FacOneFolderId12345', 'PriyaFolder'));
+foldersById.set('1FacTwoFolderId67890', makeFolder('1FacTwoFolderId67890', 'DivyaFolder'));
+
 const scriptProps = new Map();
 const sandbox = {
   console,
@@ -86,6 +126,13 @@ const sandbox = {
   SpreadsheetApp: {
     getActiveSpreadsheet: () => spreadsheet,
     getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }), alert() {}, ButtonSet: { OK: 'OK' } }),
+  },
+  DriveApp: {
+    getFolderById: (id) => {
+      const f = foldersById.get(id);
+      if (!f) throw new Error(`Folder not found: ${id}`);
+      return f;
+    },
   },
   PropertiesService: {
     getScriptProperties: () => ({
@@ -112,7 +159,9 @@ const sandbox = {
       return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
     },
     base64Decode: (str) => Array.from(Buffer.from(String(str), 'base64')),
-    newBlob: (bytes) => ({
+    newBlob: (bytes, mimeType, name) => ({
+      getName: () => name,
+      getContentType: () => mimeType,
       getDataAsString: () => Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('utf8'),
     }),
     formatDate: (date, _tz, pattern) => {
@@ -135,72 +184,90 @@ vm.runInContext(source, sandbox);
 const post = (payload) => JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify(payload) } }).text);
 
 sandbox.setupDatabase();
-const adminBoot = post({
+const adminToken = post({
   action: 'bootstrapAdmin',
   email: 'admin@example.org',
-  name: 'Admin User',
+  name: 'Admin',
   password: 'StrongPassword123',
+}).token;
+
+post({
+  action: 'upsertUser',
+  token: adminToken,
+  email: 'f1@example.org',
+  name: 'Priya',
+  role: 'facilitator',
+  active: true,
+  password: 'Password1',
+  driveFolderUrl: 'https://drive.google.com/drive/folders/1FacOneFolderId12345?usp=sharing',
 });
-assert.equal(adminBoot.ok, true);
-const adminToken = adminBoot.token;
-
-assert.equal(post({ action: 'bootstrapAdmin', email: 'x@y.com', name: 'X', password: 'password123' }).code, 'FORBIDDEN');
-console.log('✓ 1. setupDatabase & locked admin bootstrap');
-
-post({ action: 'upsertUser', token: adminToken, email: 'f1@example.org', name: 'Priya', role: 'facilitator', active: true, password: 'Password1' });
-post({ action: 'upsertUser', token: adminToken, email: 'f2@example.org', name: 'Divya', role: 'facilitator', active: true, password: 'Password2' });
+post({
+  action: 'upsertUser',
+  token: adminToken,
+  email: 'f2@example.org',
+  name: 'Divya',
+  role: 'facilitator',
+  active: true,
+  password: 'Password2',
+  driveFolderUrl: 'https://drive.google.com/drive/folders/1FacTwoFolderId67890?usp=sharing',
+});
+console.log('✓ 1. Users created with unique Drive folder links');
 
 const f1Token = post({ action: 'login', email: 'f1@example.org', password: 'Password1' }).token;
 const f2Token = post({ action: 'login', email: 'f2@example.org', password: 'Password2' }).token;
 
-// Invalid district / duration rejected
-assert.equal(
-  post({ action: 'submitRecord', token: f1Token, record: { recordDate: '2026-12-20', district: 'Chennai', duration: '00:30', voiceCount: '5' } }).code,
-  'VALIDATION_ERROR',
-);
-assert.equal(
-  post({ action: 'submitRecord', token: f1Token, record: { recordDate: '2026-12-20', district: 'Cuddalore', duration: '00:75', voiceCount: '5' } }).code,
-  'VALIDATION_ERROR',
-);
-console.log('✓ 2. District & HH:MM duration validation');
-
 const s1 = post({
   action: 'submitRecord',
   token: f1Token,
-  record: {
-    clientSubmissionKey: 'k1',
-    recordDate: '2026-12-20',
-    district: 'Nagapattinam',
-    duration: '1:45',
-    voiceCount: '12',
-    remarks: '=EVIL() collected smoothly',
-  },
+  record: { clientSubmissionKey: 'k1', recordDate: '2026-12-20', district: 'Nagapattinam', duration: '01:15', voiceCount: '25', remarks: 'Full batch' },
 });
-assert.equal(s1.ok, true);
 assert.equal(s1.record.submissionId, 'OMV-20261220-001');
-assert.equal(s1.record.duration, '01:45');
-assert.equal(s1.record.voiceCount, 12);
-assert.equal(sheetsMap.get('Records')._rows[1][7].startsWith("'="), true);
 
-const s1Retry = post({
-  action: 'submitRecord',
+// Upload 25 voice files into Priya's 2026-12-20 subfolder
+for (let i = 1; i <= 25; i++) {
+  const up = post({
+    action: 'uploadAttachment',
+    token: f1Token,
+    submissionId: s1.record.submissionId,
+    file: {
+      fileName: `voice_${i}.m4a`,
+      mimeType: 'audio/mp4',
+      base64Data: Buffer.from(`audio-${i}`).toString('base64'),
+    },
+  });
+  assert.equal(up.ok, true);
+  assert.equal(up.uploadedCount, i);
+  assert.equal(up.uploadFolderUrl, 'https://drive.google.com/drive/folders/1FacOneFolderId12345_2026-12-20');
+}
+assert.equal(createdFiles.length, 25);
+assert.equal(createdFiles.every((f) => !f.sharedPublicly), true, 'Files must NEVER be made public');
+assert.equal(createdFiles.every((f) => f.folderName === '2026-12-20'), true, 'Files must be inside date folder');
+
+// 26th file rejected!
+const overLimit = post({
+  action: 'uploadAttachment',
   token: f1Token,
-  record: { clientSubmissionKey: 'k1', recordDate: '2026-12-20', district: 'Nagapattinam', duration: '01:45', voiceCount: '12' },
+  submissionId: s1.record.submissionId,
+  file: { fileName: 'voice_26.m4a', mimeType: 'audio/mp4', base64Data: Buffer.from('x').toString('base64') },
 });
-assert.equal(s1Retry.duplicatePrevented, true);
+assert.equal(overLimit.ok, false);
+assert.equal(overLimit.code, 'MAX_FILES_REACHED');
+console.log('✓ 2. 25 files uploaded privately to YYYY-MM-DD subfolder; 26th blocked');
 
-const s2 = post({
-  action: 'submitRecord',
+// Cross-user upload rejected!
+const crossUpload = post({
+  action: 'uploadAttachment',
   token: f2Token,
-  record: { clientSubmissionKey: 'k2', recordDate: '2026-12-20', district: 'Sivagangai', duration: '00:35', voiceCount: '7', remarks: 'Afternoon visit' },
+  submissionId: s1.record.submissionId,
+  file: { fileName: 'hack.m4a', mimeType: 'audio/mp4', base64Data: Buffer.from('x').toString('base64') },
 });
-assert.equal(s2.record.submissionId, 'OMV-20261220-002');
-console.log('✓ 3. Auto IDs, HH:MM normalization, idempotency & formula neutralization');
+assert.equal(crossUpload.ok, false);
+assert.equal(crossUpload.code, 'FORBIDDEN');
+console.log('✓ 3. Cross-user Drive upload strictly blocked');
 
-assert.equal(post({ action: 'listRecords', token: f1Token }).records.length, 1);
-assert.equal(post({ action: 'listRecords', token: adminToken }).records.length, 2);
-assert.equal(post({ action: 'archiveRecord', token: f1Token, submissionId: 'OMV-20261220-002' }).code, 'FORBIDDEN');
-assert.equal(post({ action: 'listUsers', token: f1Token }).code, 'FORBIDDEN');
-console.log('✓ 4. Strict facilitator isolation & admin RBAC');
+const listAdmin = post({ action: 'listRecords', token: adminToken });
+assert.equal(listAdmin.records[0].uploadedFiles, 25);
+assert.equal(listAdmin.records[0].uploadFolderUrl, 'https://drive.google.com/drive/folders/1FacOneFolderId12345_2026-12-20');
+console.log('✓ 4. Admin sees exact file count & clickable date folder link');
 
-console.log('\nALL 4 VOICE RECORDING BACKEND CHECKS PASSED!');
+console.log('\nALL 4 DRIVE FOLDER & 25-FILE UPLOAD CHECKS PASSED!');

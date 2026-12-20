@@ -1,10 +1,13 @@
 /**
  * One Millennials Voice · Daily Records — Google Apps Script Backend
  *
- * Clean 7-field daily voice recording collector backed directly by Google Sheets.
+ * Clean 7-field daily voice recording collector + per-facilitator private Google Drive uploads
+ * (up to 25 files per submission, automatically placed in a YYYY-MM-DD subfolder inside each
+ * facilitator's unique Drive folder).
+ *
  * Zero OAuth Playground, zero 7-day token expiry, zero custom-domain block.
  *
- * Exact "Records" tab columns (11):
+ * "Records" tab columns (13):
  *   1. Submission ID (OMV-YYYYMMDD-001)
  *   2. Date (YYYY-MM-DD)
  *   3. Facilitator Name (auto-filled from login)
@@ -16,11 +19,27 @@
  *   9. Submitted Date (IST) (auto-fixed server-side)
  *  10. Status (SUBMITTED | ARCHIVED)
  *  11. Client Submission Key (idempotency)
+ *  12. Upload Folder Link (facilitator's YYYY-MM-DD Drive folder URL)
+ *  13. Uploaded Files (count uploaded, max 25)
+ *
+ * "Users" tab columns (10):
+ *   1. Email
+ *   2. Name
+ *   3. Role (admin | facilitator)
+ *   4. Active (TRUE | FALSE)
+ *   5. Salt
+ *   6. Password Hash
+ *   7. Created At (IST)
+ *   8. Updated At (IST)
+ *   9. Last Login (IST)
+ *  10. Drive Folder Link (unique Google Drive folder URL or ID for this user)
  */
 
 var VV_TIMEZONE = 'Asia/Kolkata';
 var VV_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 var VV_HASH_ROUNDS = 500;
+var VV_MAX_FILES_PER_RECORD = 25;
+var VV_MAX_FILE_BYTES = 20 * 1024 * 1024; // 20 MB per file
 
 var VV_TABS = {
   RECORDS: 'Records',
@@ -42,6 +61,8 @@ var VV_RECORD_HEADERS = [
   'Submitted Date (IST)',
   'Status',
   'Client Submission Key',
+  'Upload Folder Link',
+  'Uploaded Files',
 ];
 
 var VV_USER_HEADERS = [
@@ -54,9 +75,17 @@ var VV_USER_HEADERS = [
   'Created At (IST)',
   'Updated At (IST)',
   'Last Login (IST)',
+  'Drive Folder Link',
 ];
 
 var VV_SETTINGS_HEADERS = ['Key', 'Value', 'Description'];
+
+var VV_ALLOWED_EXTENSIONS = [
+  'mp3', 'm4a', 'wav', 'ogg', 'opus', 'aac', '3gp', 'amr', 'wma', 'flac', 'webm',
+  'mp4', 'mov', 'mkv', 'avi',
+  'jpg', 'jpeg', 'png', 'webp', 'heic', 'gif',
+  'pdf', 'doc', 'docx', 'txt', 'csv', 'xls', 'xlsx',
+];
 
 /* -------------------------------------------------------------------------- */
 /* Sheet Menu & One-Time Setup                                                */
@@ -77,7 +106,7 @@ function setupDatabase() {
   }
 
   ensureTab_(ss, VV_TABS.RECORDS, VV_RECORD_HEADERS, [1, 2, 4, 6, 9, 11]);
-  ensureTab_(ss, VV_TABS.USERS, VV_USER_HEADERS, [1, 2, 3, 5, 6, 7, 8, 9]);
+  ensureTab_(ss, VV_TABS.USERS, VV_USER_HEADERS, [1, 2, 3, 5, 6, 7, 8, 9, 10]);
   var settingsSheet = ensureTab_(ss, VV_TABS.SETTINGS, VV_SETTINGS_HEADERS, [1, 2]);
 
   seedDefaultSettings_(settingsSheet);
@@ -96,7 +125,7 @@ function showHealthDialog() {
   var userCount = Math.max(0, ((ss.getSheetByName(VV_TABS.USERS) && ss.getSheetByName(VV_TABS.USERS).getLastRow()) || 1) - 1);
   SpreadsheetApp.getUi().alert(
     'One Millennials Voice · Daily Records',
-    'Records: ' + recCount + '\nUsers: ' + userCount + '\nTime zone: ' + VV_TIMEZONE,
+    'Records: ' + recCount + '\nUsers: ' + userCount + '\nMax files per record: ' + VV_MAX_FILES_PER_RECORD + '\nTime zone: ' + VV_TIMEZONE,
     SpreadsheetApp.getUi().ButtonSet.OK
   );
 }
@@ -106,9 +135,7 @@ function ensureTab_(ss, name, headers, textColIndexes1Based) {
   if (!sheet) {
     sheet = ss.insertSheet(name);
   }
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-  }
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   var headerRange = sheet.getRange(1, 1, 1, headers.length);
   headerRange
     .setBackground('#0A1B2C')
@@ -174,6 +201,8 @@ function doPost(e) {
         return jsonResponse_(handleChangePassword_(body));
       case 'submitRecord':
         return jsonResponse_(handleSubmitRecord_(body));
+      case 'uploadAttachment':
+        return jsonResponse_(handleUploadAttachment_(body));
       case 'listRecords':
         return jsonResponse_(handleListRecords_(body));
       case 'archiveRecord':
@@ -341,6 +370,8 @@ function handlePing_() {
     programmeName: settings.PROGRAMME_NAME || 'One Millennials Voice · Daily Records',
     recordCount: recSheet ? Math.max(0, recSheet.getLastRow() - 1) : 0,
     userCount: users.length,
+    maxFilesPerRecord: VV_MAX_FILES_PER_RECORD,
+    maxFileSizeMb: Math.round(VV_MAX_FILE_BYTES / (1024 * 1024)),
     needsAdminBootstrap: !hasConfiguredAdmin,
     serverTimeIst: nowIst_(),
   };
@@ -372,7 +403,7 @@ function handleBootstrapAdmin_(body) {
       throw makeError_('VALIDATION_ERROR', 'Password must be at least 6 characters.');
     }
 
-    var user = upsertUserInternal_(email, name, 'admin', true, password);
+    var user = upsertUserInternal_(email, name, 'admin', true, password, '');
     var token = createSessionToken_(user);
     return { ok: true, token: token, user: publicUser_(user) };
   } finally {
@@ -418,7 +449,7 @@ function handleChangePassword_(body) {
   if (!constantTimeEquals_(computed, user.passwordHash)) {
     throw makeError_('INVALID_CREDENTIALS', 'Current password is incorrect.');
   }
-  upsertUserInternal_(user.email, user.name, user.role, user.active, newPassword);
+  upsertUserInternal_(user.email, user.name, user.role, user.active, newPassword, undefined);
   return { ok: true, message: 'Password updated successfully.' };
 }
 
@@ -446,7 +477,6 @@ function handleSubmitRecord_(body) {
   if (!/^\d{1,2}:[0-5]\d$/.test(duration)) {
     throw makeError_('VALIDATION_ERROR', 'Enter duration as HH:MM (for example 00:45 or 01:30).');
   }
-  // Normalize single-digit hour like "1:30" -> "01:30"
   var dParts = duration.split(':');
   duration = (dParts[0].length === 1 ? '0' + dParts[0] : dParts[0]) + ':' + dParts[1];
 
@@ -465,7 +495,6 @@ function handleSubmitRecord_(body) {
       sheet = ss.getSheetByName(VV_TABS.RECORDS);
     }
 
-    // Idempotency check so double-taps never duplicate a row
     if (clientKey && sheet.getLastRow() >= 2) {
       var existingValues = sheet.getDataRange().getValues();
       for (var r = 1; r < existingValues.length; r++) {
@@ -494,6 +523,8 @@ function handleSubmitRecord_(body) {
       submittedAt,
       'SUBMITTED',
       clientKey,
+      '', // Upload Folder Link (populated as files upload)
+      0,  // Uploaded Files count
     ];
 
     var targetRow = sheet.getLastRow() + 1;
@@ -504,6 +535,104 @@ function handleSubmitRecord_(body) {
     sheet.getRange(targetRow, 1, 1, VV_RECORD_HEADERS.length).setValues([row]);
 
     return { ok: true, record: rowToRecord_(row) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Uploads ONE file at a time into the logged-in user's unique Google Drive folder
+ * inside a subfolder named strictly as the record's Date (YYYY-MM-DD).
+ * Files are NEVER made public. Max 25 files per submission, max 20 MB per file.
+ */
+function handleUploadAttachment_(body) {
+  var user = verifySession_(body.token);
+  var submissionId = String(body.submissionId || '').trim();
+  var fileObj = body.file || {};
+  var fileName = String(fileObj.fileName || 'recording').replace(/[^\w.\- ()]+/g, '_').trim().slice(0, 100);
+  var mimeType = String(fileObj.mimeType || 'application/octet-stream').toLowerCase();
+  var base64Data = String(fileObj.base64Data || '');
+
+  if (!submissionId) {
+    throw makeError_('VALIDATION_ERROR', 'Submission ID is required for upload.');
+  }
+  if (!base64Data) {
+    throw makeError_('VALIDATION_ERROR', 'File data is empty for ' + fileName + '.');
+  }
+
+  var ext = fileName.indexOf('.') >= 0 ? fileName.split('.').pop().toLowerCase() : '';
+  if (ext && VV_ALLOWED_EXTENSIONS.indexOf(ext) === -1) {
+    throw makeError_('VALIDATION_ERROR', 'Unsupported file type: .' + ext);
+  }
+
+  var folderId = parseFolderId_(user.driveFolderUrl);
+  if (!folderId) {
+    throw makeError_(
+      'DRIVE_FOLDER_MISSING',
+      'No Google Drive folder is linked to your account yet. Ask your administrator to add your Drive folder link in Users.'
+    );
+  }
+
+  var bytes = Utilities.base64Decode(base64Data);
+  if (bytes.length > VV_MAX_FILE_BYTES) {
+    var mb = Math.round(VV_MAX_FILE_BYTES / (1024 * 1024));
+    throw makeError_('FILE_TOO_LARGE', fileName + ' exceeds ' + mb + ' MB.');
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(VV_TABS.RECORDS);
+    if (!sheet || sheet.getLastRow() < 2) {
+      throw makeError_('NOT_FOUND', 'Record ' + submissionId + ' not found.');
+    }
+
+    var values = sheet.getDataRange().getValues();
+    var targetRowIdx = -1;
+    var rowData = null;
+    for (var r = 1; r < values.length; r++) {
+      if (String(values[r][0] || '').trim() === submissionId) {
+        targetRowIdx = r + 1;
+        rowData = values[r];
+        break;
+      }
+    }
+    if (targetRowIdx === -1) {
+      throw makeError_('NOT_FOUND', 'Record ' + submissionId + ' not found.');
+    }
+
+    var ownerEmail = normalizeEmail_(rowData[3]);
+    if (user.role !== 'admin' && ownerEmail !== user.email) {
+      throw makeError_('FORBIDDEN', 'You can only upload files to your own submission.');
+    }
+
+    var currentCount = Number(rowData[12] || 0);
+    if (currentCount >= VV_MAX_FILES_PER_RECORD) {
+      throw makeError_('MAX_FILES_REACHED', 'Maximum ' + VV_MAX_FILES_PER_RECORD + ' files already uploaded for this entry.');
+    }
+
+    var recordDate = formatCellDateOnly_(rowData[1]) || Utilities.formatDate(new Date(), VV_TIMEZONE, 'yyyy-MM-dd');
+    var rootFolder = DriveApp.getFolderById(folderId);
+    var dateFolder = getOrCreateSubfolder_(rootFolder, recordDate);
+
+    var blob = Utilities.newBlob(bytes, mimeType, fileName);
+    var createdFile = dateFolder.createFile(blob);
+    // Deliberately NEVER call setSharing() — stays private in the facilitator's folder!
+
+    var folderUrl = dateFolder.getUrl();
+    var nextCount = currentCount + 1;
+    sheet.getRange(targetRowIdx, 12).setValue(folderUrl);
+    sheet.getRange(targetRowIdx, 13).setValue(nextCount);
+
+    return {
+      ok: true,
+      submissionId: submissionId,
+      fileName: fileName,
+      fileUrl: createdFile.getUrl(),
+      uploadFolderUrl: folderUrl,
+      uploadedCount: nextCount,
+    };
   } finally {
     lock.releaseLock();
   }
@@ -522,7 +651,6 @@ function handleListRecords_(body) {
   for (var r = 1; r < values.length; r++) {
     var rec = rowToRecord_(values[r]);
     if (!rec.submissionId || rec.status === 'ARCHIVED') continue;
-    // Strict facilitator isolation enforced server-side
     if (user.role !== 'admin' && normalizeEmail_(rec.facilitatorEmail) !== user.email) {
       continue;
     }
@@ -586,6 +714,7 @@ function handleUpsertUser_(body) {
   var role = String(body.role || 'facilitator').trim() === 'admin' ? 'admin' : 'facilitator';
   var active = body.active !== false;
   var password = body.password ? String(body.password) : '';
+  var driveFolderUrl = body.driveFolderUrl !== undefined ? String(body.driveFolderUrl).trim() : undefined;
 
   if (!isValidEmail_(email)) {
     throw makeError_('VALIDATION_ERROR', 'Enter a valid email address.');
@@ -596,8 +725,11 @@ function handleUpsertUser_(body) {
   if (password && password.length < 6) {
     throw makeError_('VALIDATION_ERROR', 'Password must be at least 6 characters.');
   }
+  if (driveFolderUrl && !parseFolderId_(driveFolderUrl)) {
+    throw makeError_('VALIDATION_ERROR', 'Enter a valid Google Drive folder URL or ID.');
+  }
 
-  var user = upsertUserInternal_(email, name, role, active, password);
+  var user = upsertUserInternal_(email, name, role, active, password, driveFolderUrl);
   return { ok: true, user: publicUser_(user) };
 }
 
@@ -615,16 +747,21 @@ function handleBulkAddUsers_(body) {
     var email = normalizeEmail_(item.email);
     var name = String(item.name || email.split('@')[0] || '').trim();
     var role = String(item.role || 'facilitator').trim() === 'admin' ? 'admin' : 'facilitator';
+    var driveFolderUrl = item.driveFolderUrl ? String(item.driveFolderUrl).trim() : '';
     if (!isValidEmail_(email)) {
       skipped++;
       continue;
     }
     var existing = findUserByEmail_(email);
     if (existing && existing.passwordHash) {
+      // Update drive folder URL if missing on existing user
+      if (driveFolderUrl && !existing.driveFolderUrl) {
+        upsertUserInternal_(existing.email, existing.name, existing.role, existing.active, '', driveFolderUrl);
+      }
       skipped++;
       continue;
     }
-    upsertUserInternal_(email, name, role, true, defaultPassword);
+    upsertUserInternal_(email, name, role, true, defaultPassword, driveFolderUrl);
     added++;
   }
   return { ok: true, added: added, skipped: skipped };
@@ -666,6 +803,21 @@ function handleUpdateSettings_(body) {
 /* Internal Helpers                                                           */
 /* -------------------------------------------------------------------------- */
 
+function getOrCreateSubfolder_(parent, name) {
+  var iter = parent.getFoldersByName(name);
+  if (iter.hasNext()) return iter.next();
+  return parent.createFolder(name);
+}
+
+function parseFolderId_(input) {
+  var raw = String(input || '').trim();
+  if (!raw) return '';
+  var match = /\/folders\/([a-zA-Z0-9-_]{10,})/.exec(raw);
+  if (match && match[1]) return match[1];
+  if (/^[a-zA-Z0-9-_]{15,100}$/.test(raw)) return raw;
+  return '';
+}
+
 function readUsers_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(VV_TABS.USERS);
@@ -687,6 +839,7 @@ function readUsers_() {
       createdAt: formatCellDate_(values[r][6]),
       updatedAt: formatCellDate_(values[r][7]),
       lastLoginAt: formatCellDate_(values[r][8]),
+      driveFolderUrl: String(values[r][9] || '').trim(),
     });
   }
   return users;
@@ -701,7 +854,7 @@ function findUserByEmail_(email) {
   return null;
 }
 
-function upsertUserInternal_(email, name, role, active, plainPassword) {
+function upsertUserInternal_(email, name, role, active, plainPassword, driveFolderUrl) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(VV_TABS.USERS);
   if (!sheet) {
@@ -720,6 +873,10 @@ function upsertUserInternal_(email, name, role, active, plainPassword) {
     throw makeError_('VALIDATION_ERROR', 'Set an initial password (min 6 characters) for new users.');
   }
 
+  var finalDriveUrl = driveFolderUrl !== undefined
+    ? String(driveFolderUrl).trim()
+    : (existing ? existing.driveFolderUrl : '');
+
   var rowValues = [
     email,
     safeCell_(name),
@@ -730,6 +887,7 @@ function upsertUserInternal_(email, name, role, active, plainPassword) {
     existing ? existing.createdAt : now,
     now,
     existing ? existing.lastLoginAt : '',
+    finalDriveUrl,
   ];
 
   if (existing) {
@@ -737,7 +895,7 @@ function upsertUserInternal_(email, name, role, active, plainPassword) {
   } else {
     var nextRow = sheet.getLastRow() + 1;
     sheet.getRange(nextRow, 5, 1, 2).setNumberFormat('@');
-    sheet.getRange(nextRow, 7, 1, 3).setNumberFormat('@');
+    sheet.getRange(nextRow, 7, 1, 4).setNumberFormat('@');
     sheet.getRange(nextRow, 1, 1, VV_USER_HEADERS.length).setValues([rowValues]);
   }
 
@@ -751,6 +909,7 @@ function upsertUserInternal_(email, name, role, active, plainPassword) {
     createdAt: rowValues[6],
     updatedAt: rowValues[7],
     lastLoginAt: rowValues[8],
+    driveFolderUrl: finalDriveUrl,
   };
 }
 
@@ -768,6 +927,7 @@ function publicUser_(u) {
     role: u.role,
     active: u.active,
     hasPassword: Boolean(u.passwordHash),
+    driveFolderUrl: u.driveFolderUrl || '',
     createdAt: u.createdAt || '',
     lastLoginAt: u.lastLoginAt || '',
   };
@@ -819,6 +979,8 @@ function rowToRecord_(row) {
     submittedAtIst: formatCellDate_(row[8]),
     status: String(row[9] || 'SUBMITTED').trim() || 'SUBMITTED',
     clientSubmissionKey: String(row[10] || '').trim(),
+    uploadFolderUrl: String(row[11] || '').trim(),
+    uploadedFiles: Number(row[12] || 0),
   };
 }
 

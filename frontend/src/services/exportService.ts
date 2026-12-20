@@ -30,6 +30,8 @@ function recordToRow(r: DailyRecord): Array<string | number> {
     r.remarks,
     r.submittedAtIst,
     r.status,
+    r.uploadFolderUrl || '',
+    r.uploadedFiles || 0,
   ];
 }
 
@@ -91,7 +93,7 @@ export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuf
     views: [{ state: 'frozen', ySplit: 1 }],
   });
 
-  const colWidths = [20, 14, 22, 28, 16, 16, 26, 38, 22, 13];
+  const colWidths = [20, 14, 22, 28, 16, 16, 26, 38, 22, 13, 42, 15];
   ws.columns = RECORD_EXPORT_HEADERS.map((header, i) => ({
     header,
     key: `col_${i}`,
@@ -114,7 +116,7 @@ export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuf
       if (colNumber === 1 || colNumber === 2 || colNumber === 6 || colNumber === 9) {
         cell.numFmt = '@';
       }
-      if (colNumber === 7) {
+      if (colNumber === 7 || colNumber === 12) {
         cell.numFmt = '#,##0';
       }
       cell.border = { bottom: { style: 'thin', color: { argb: 'FFDFD7C2' } } };

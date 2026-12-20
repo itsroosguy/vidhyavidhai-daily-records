@@ -7,6 +7,9 @@ export const DISTRICT_OPTIONS = [
   'Sivagangai',
 ] as const;
 
+export const MAX_FILES_PER_RECORD = 25;
+export const MAX_FILE_SIZE_MB = 20;
+
 export const RECORD_EXPORT_HEADERS = [
   'Submission ID',
   'Date',
@@ -18,4 +21,6 @@ export const RECORD_EXPORT_HEADERS = [
   'Remarks',
   'Submitted Date (IST)',
   'Status',
+  'Upload Folder Link',
+  'Uploaded Files',
 ] as const;

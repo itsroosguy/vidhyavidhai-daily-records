@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen, RefreshCw, UserPlus, Users } from 'lucide-react';
 import type { UserProfile } from '../types/domain';
 import { apiClient } from '../services/apiClient';
 
@@ -19,6 +19,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'admin' | 'facilitator'>('facilitator');
+  const [driveFolderUrl, setDriveFolderUrl] = useState('');
   const [password, setPassword] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [bulkPassword, setBulkPassword] = useState('');
@@ -38,16 +39,41 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         role,
         active: true,
         password: password || undefined,
+        driveFolderUrl: driveFolderUrl.trim(),
       });
       setMessage(`Saved account for ${email}.`);
       setEmail('');
       setName('');
+      setDriveFolderUrl('');
       setPassword('');
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save user.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleEditDriveLink = async (u: UserProfile) => {
+    const nextUrl = window.prompt(
+      `Paste the unique Google Drive folder link for ${u.name}:`,
+      u.driveFolderUrl || '',
+    );
+    if (nextUrl === null) return;
+    setMessage('');
+    setError('');
+    try {
+      await apiClient.upsertUser(token, {
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        active: u.active,
+        driveFolderUrl: nextUrl.trim(),
+      });
+      setMessage(`Updated Drive folder link for ${u.name}.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update Drive folder link.');
     }
   };
 
@@ -94,8 +120,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   const handleBulkCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setBulkText(text);
+    setBulkText(await file.text());
     e.target.value = '';
   };
 
@@ -110,7 +135,12 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    const parsed: Array<{ email: string; name: string; role: 'admin' | 'facilitator' }> = [];
+    const parsed: Array<{
+      email: string;
+      name: string;
+      role: 'admin' | 'facilitator';
+      driveFolderUrl?: string;
+    }> = [];
     for (const line of lines) {
       const parts = line.split(',').map((p) => p.replace(/^"|"$/g, '').trim());
       if (!parts[0] || parts[0].toLowerCase() === 'email') continue;
@@ -118,16 +148,17 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         email: parts[0].toLowerCase(),
         name: parts[1] || parts[0].split('@')[0],
         role: (parts[2] || '').toLowerCase() === 'admin' ? 'admin' : 'facilitator',
+        driveFolderUrl: parts[3] || '',
       });
     }
     if (parsed.length === 0) {
-      setError('Paste rows (email, name, role) or choose a CSV file first.');
+      setError('Paste rows (email, name, role, drive_folder_url) or choose a CSV file first.');
       return;
     }
     setSaving(true);
     try {
       const res = await apiClient.bulkAddUsers(token, parsed, bulkPassword);
-      setMessage(`Imported ${res.added} accounts (${res.skipped} already existed). Ask users to change their password after sign-in.`);
+      setMessage(`Imported ${res.added} accounts (${res.skipped} already existed).`);
       setBulkPassword('');
       setBulkText('');
       onRefresh();
@@ -139,7 +170,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   };
 
   return (
-    <div className="w-full max-w-[1040px] mx-auto space-y-5">
+    <div className="w-full max-w-[1100px] mx-auto space-y-5">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <form onSubmit={handleAddUser} className="vv-card p-5 space-y-3.5">
           <div className="flex items-center gap-2">
@@ -155,7 +186,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Priya S"
+                placeholder="e.g. Vikneswari"
                 className="vv-input py-2 text-sm"
               />
             </div>
@@ -185,6 +216,19 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
             />
           </div>
           <div>
+            <label htmlFor="usr-drive" className="block text-xs font-medium text-[#243647] mb-1">
+              Unique Google Drive Folder Link <span className="text-[#5F7082] font-normal">(for uploads)</span>
+            </label>
+            <input
+              id="usr-drive"
+              type="text"
+              value={driveFolderUrl}
+              onChange={(e) => setDriveFolderUrl(e.target.value)}
+              placeholder="https://drive.google.com/drive/folders/..."
+              className="vv-input py-2 text-sm"
+            />
+          </div>
+          <div>
             <label htmlFor="usr-pass" className="block text-xs font-medium text-[#243647] mb-1">
               Initial / Reset Password (min 6 chars)
             </label>
@@ -205,12 +249,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         <div className="vv-card p-5 space-y-3.5">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-[#006BB8]" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-[#0A1B2C]">
-              Bulk Import Users (CSV)
-            </h2>
+            <h2 className="text-base font-semibold text-[#0A1B2C]">Bulk Import Users (CSV)</h2>
           </div>
           <p className="text-xs text-[#33475B]">
-            Upload <code>users-seed.csv</code> (or paste <code>email, name, role</code> lines) to add all facilitators in one click. Existing accounts with passwords are skipped.
+            Upload CSV or paste <code>email, name, role, drive_folder_url</code> lines. Existing users keep their password and get their Drive link filled if missing.
           </p>
           <input
             type="file"
@@ -219,10 +261,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
             className="block w-full text-xs text-[#243647] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-[#C7BEA7] file:bg-white file:text-xs file:font-medium hover:file:bg-[#F5F2E9] cursor-pointer"
           />
           <textarea
-            rows={3}
+            rows={4}
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
-            placeholder={'priya@vidhyavidhai.org, Priya S, facilitator\nadmin@vidhyavidhai.org, Admin, admin'}
+            placeholder="vikneswari@vidhyavidhai.org, Vikneswari, facilitator, https://drive.google.com/drive/folders/..."
             className="vv-input py-2 text-xs font-mono"
           />
           <div>
@@ -247,7 +289,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
             Import Missing Accounts
           </button>
           <p className="text-[11px] text-[#5F7082]">
-            Passwords are always salted and hashed inside Google Sheets — never stored as plain text.
+            Tip: Make sure your Google account has <strong>Editor</strong> access on each Drive folder so uploads succeed.
           </p>
         </div>
       </div>
@@ -280,8 +322,8 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
               <tr>
                 <th>Name & Email</th>
                 <th>Role</th>
+                <th>Drive Folder</th>
                 <th>Status</th>
-                <th>Last Login</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -297,16 +339,36 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                       {u.role}
                     </span>
                   </td>
+                  <td data-label="Drive Folder">
+                    {u.driveFolderUrl ? (
+                      <a
+                        href={u.driveFolderUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#006BB8] underline"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        Linked
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span className="text-xs text-[#B45309] font-medium">Not set</span>
+                    )}
+                  </td>
                   <td data-label="Status">
                     <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${u.active ? 'bg-[#ECFDF5] text-[#047857]' : 'bg-[#FFF1F2] text-[#BE123C]'}`}>
                       {u.active ? 'Active' : 'Disabled'}
                     </span>
                   </td>
-                  <td data-label="Last Login" className="text-xs text-[#33475B] vv-num">
-                    {u.lastLoginAt || 'Never'}
-                  </td>
                   <td data-label="Actions">
                     <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleEditDriveLink(u)}
+                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#E8F6FF] cursor-pointer"
+                      >
+                        Drive link
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleResetPassword(u)}

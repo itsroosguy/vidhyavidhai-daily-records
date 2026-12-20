@@ -72,6 +72,7 @@ function loadDemoDb(): DemoDb {
         role: 'facilitator',
         active: true,
         hasPassword: true,
+        driveFolderUrl: 'https://drive.google.com/drive/folders/demo-facilitator-folder',
         password: 'demo-user-password',
         createdAt: getNowIstDateTime(),
       },
@@ -143,6 +144,7 @@ function stripDemoPassword(u: DemoUser): UserProfile {
     role: u.role,
     active: u.active,
     hasPassword: Boolean(u.password),
+    driveFolderUrl: u.driveFolderUrl || '',
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
   };
@@ -265,6 +267,35 @@ export const apiClient = {
     });
   },
 
+  async uploadAttachment(
+    token: string,
+    submissionId: string,
+    file: { fileName: string; mimeType: string; base64Data: string },
+  ): Promise<{ uploadFolderUrl: string; uploadedCount: number }> {
+    if (!isLiveMode()) {
+      const db = loadDemoDb();
+      const user = demoTokenToUser(token, db);
+      const rec = db.records.find((r) => r.submissionId === submissionId);
+      if (!rec) throw new Error('Record not found.');
+      if (!user.driveFolderUrl) {
+        throw new Error('No Drive folder link assigned to your account.');
+      }
+      const nextCount = (rec.uploadedFiles || 0) + 1;
+      const folderUrl = `${user.driveFolderUrl}/${rec.recordDate}`;
+      rec.uploadFolderUrl = folderUrl;
+      rec.uploadedFiles = nextCount;
+      saveDemoDb(db);
+      return { uploadFolderUrl: folderUrl, uploadedCount: nextCount };
+    }
+
+    return callAppsScript({
+      action: 'uploadAttachment',
+      token,
+      submissionId,
+      file,
+    });
+  },
+
   async listRecords(token: string): Promise<DailyRecord[]> {
     if (!isLiveMode()) {
       const db = loadDemoDb();
@@ -307,7 +338,14 @@ export const apiClient = {
 
   async upsertUser(
     token: string,
-    payload: { email: string; name: string; role: 'admin' | 'facilitator'; active: boolean; password?: string },
+    payload: {
+      email: string;
+      name: string;
+      role: 'admin' | 'facilitator';
+      active: boolean;
+      password?: string;
+      driveFolderUrl?: string;
+    },
   ): Promise<UserProfile> {
     if (!isLiveMode()) {
       const db = loadDemoDb();
@@ -319,6 +357,7 @@ export const apiClient = {
         existing.name = payload.name.trim();
         existing.role = payload.role;
         existing.active = payload.active;
+        if (payload.driveFolderUrl !== undefined) existing.driveFolderUrl = payload.driveFolderUrl.trim();
         if (payload.password) existing.password = payload.password;
         saveDemoDb(db);
         return stripDemoPassword(existing);
@@ -332,6 +371,7 @@ export const apiClient = {
         role: payload.role,
         active: payload.active,
         hasPassword: true,
+        driveFolderUrl: payload.driveFolderUrl?.trim() || '',
         password: payload.password,
         createdAt: getNowIstDateTime(),
       };
@@ -345,7 +385,7 @@ export const apiClient = {
 
   async bulkAddUsers(
     token: string,
-    users: Array<{ email: string; name: string; role: 'admin' | 'facilitator' }>,
+    users: Array<{ email: string; name: string; role: 'admin' | 'facilitator'; driveFolderUrl?: string }>,
     defaultPassword: string,
   ): Promise<{ added: number; skipped: number }> {
     if (!isLiveMode()) {
@@ -366,6 +406,7 @@ export const apiClient = {
           role: u.role,
           active: true,
           hasPassword: true,
+          driveFolderUrl: u.driveFolderUrl?.trim() || '',
           password: defaultPassword,
           createdAt: getNowIstDateTime(),
         });

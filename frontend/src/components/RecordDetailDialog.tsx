@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { ExternalLink, FolderOpen, Trash2, X } from 'lucide-react';
 import type { DailyRecord } from '../types/domain';
 import { formatShortDate } from '../utils/date';
 
@@ -97,6 +97,28 @@ export const RecordDetailDialog: React.FC<RecordDetailDialogProps> = ({
                 {record.remarks || 'No remarks added.'}
               </dd>
             </div>
+            {(record.uploadFolderUrl || (record.uploadedFiles ?? 0) > 0) && (
+              <div className="col-span-2">
+                <dt className="text-xs font-medium text-[#33475B] mb-1">Uploaded Drive Folder</dt>
+                <dd className="rounded-xl bg-[#E8F6FF] border border-[#0284C7]/25 p-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#0A1B2C] vv-num">
+                    {record.uploadedFiles || 0} file(s) uploaded into {record.recordDate} folder
+                  </span>
+                  {record.uploadFolderUrl && (
+                    <a
+                      href={record.uploadFolderUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#006BB8] underline shrink-0"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      Open
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  )}
+                </dd>
+              </div>
+            )}
             <div className="col-span-2 text-xs text-[#33475B] pt-1">
               Facilitator email: <span className="font-medium">{record.facilitatorEmail}</span>
               <br />

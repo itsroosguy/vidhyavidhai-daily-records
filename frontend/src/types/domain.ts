@@ -6,8 +6,16 @@ export interface UserProfile {
   role: UserRole;
   active: boolean;
   hasPassword?: boolean;
+  driveFolderUrl?: string;
   createdAt?: string;
   lastLoginAt?: string;
+}
+
+export interface PendingUploadFile {
+  id: string;
+  file: File;
+  status: 'pending' | 'uploading' | 'done' | 'error';
+  error?: string;
 }
 
 export interface DailyRecordInput {
@@ -31,6 +39,8 @@ export interface DailyRecord {
   submittedAtIst: string; // YYYY-MM-DD HH:MM:SS
   status: string;
   clientSubmissionKey: string;
+  uploadFolderUrl?: string;
+  uploadedFiles?: number;
 }
 
 export interface ServerHealth {
@@ -41,6 +51,8 @@ export interface ServerHealth {
   programmeName: string;
   recordCount: number;
   userCount: number;
+  maxFilesPerRecord?: number;
+  maxFileSizeMb?: number;
   needsAdminBootstrap: boolean;
   serverTimeIst: string;
 }
