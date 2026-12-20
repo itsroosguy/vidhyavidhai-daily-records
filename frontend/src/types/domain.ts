@@ -10,37 +10,13 @@ export interface UserProfile {
   lastLoginAt?: string;
 }
 
-export interface SchoolDirectoryItem {
-  udiseCode: string;
-  schoolName: string;
-  district: string;
-  schoolType: string;
-  pinCode: string;
-}
-
-export interface PendingAttachment {
-  id: string;
-  fileName: string;
-  mimeType: string;
-  sizeBytes: number;
-  base64Data: string;
-}
-
 export interface DailyRecordInput {
   clientSubmissionKey: string;
   recordDate: string; // YYYY-MM-DD
   district: string;
-  schoolName: string;
-  udiseCode: string;
-  activityType: string;
-  gradeClass: string;
-  participants: string;
-  language: string;
-  summary: string;
-  followUpNeeded: 'No' | 'Yes';
-  followUpDetails: string;
-  externalLink: string;
-  attachments: PendingAttachment[];
+  duration: string; // HH:MM (e.g. 00:45, 02:15)
+  voiceCount: string; // raw string for clean empty vs 0 validation
+  remarks: string;
 }
 
 export interface DailyRecord {
@@ -49,18 +25,10 @@ export interface DailyRecord {
   facilitatorName: string;
   facilitatorEmail: string;
   district: string;
-  schoolName: string;
-  udiseCode: string;
-  activityType: string;
-  gradeClass: string;
-  participants: number;
-  language: string;
-  summary: string;
-  followUpNeeded: 'No' | 'Yes';
-  followUpDetails: string;
-  attachmentLinks: string[];
-  externalLink: string;
-  submittedAtIst: string;
+  duration: string; // HH:MM
+  voiceCount: number;
+  remarks: string;
+  submittedAtIst: string; // YYYY-MM-DD HH:MM:SS
   status: string;
   clientSubmissionKey: string;
 }
@@ -71,8 +39,6 @@ export interface ServerHealth {
   service: string;
   timezone: string;
   programmeName: string;
-  driveConfigured: boolean;
-  maxUploadMb: number;
   recordCount: number;
   userCount: number;
   needsAdminBootstrap: boolean;
@@ -81,8 +47,6 @@ export interface ServerHealth {
 
 export interface AppSettings {
   PROGRAMME_NAME: string;
-  DRIVE_MASTER_FOLDER_ID: string;
-  MAX_UPLOAD_MB: string;
 }
 
 export interface RecordFilters {
@@ -90,7 +54,5 @@ export interface RecordFilters {
   dateTo: string;
   facilitatorEmail: string;
   district: string;
-  activityType: string;
-  followUpOnly: boolean;
   search: string;
 }

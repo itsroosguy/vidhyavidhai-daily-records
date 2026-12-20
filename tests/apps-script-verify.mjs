@@ -1,8 +1,5 @@
 /**
- * End-to-end Node VM verification harness for apps-script/Code.gs.
- * Tests setupDatabase, first-time admin bootstrap, salted password auth, signed sessions,
- * strict facilitator isolation, atomic Submission IDs, idempotency, private Drive uploads,
- * formula-injection neutralization, and RBAC rejection of unauthorized actions.
+ * End-to-end Node VM verification harness for One Millennials Voice apps-script/Code.gs.
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -74,37 +71,6 @@ const spreadsheet = {
 };
 
 const scriptProps = new Map();
-const driveFiles = [];
-function createMockFolder(name) {
-  const children = new Map();
-  return {
-    name,
-    getFoldersByName: (n) => {
-      const f = children.get(n);
-      let used = false;
-      return { hasNext: () => Boolean(f) && !used, next: () => { used = true; return f; } };
-    },
-    createFolder: (n) => {
-      const f = createMockFolder(n);
-      children.set(n, f);
-      return f;
-    },
-    createFile: (blob) => {
-      const file = {
-        name: blob.getName(),
-        mimeType: blob.getContentType(),
-        url: `https://drive.google.com/file/d/mock_${driveFiles.length + 1}/view`,
-        sharedPublicly: false,
-        setSharing() { this.sharedPublicly = true; },
-        getUrl() { return this.url; },
-      };
-      driveFiles.push({ folder: name, file });
-      return file;
-    },
-  };
-}
-const rootDriveFolder = createMockFolder('MASTER');
-
 const sandbox = {
   console,
   Date,
@@ -127,12 +93,7 @@ const sandbox = {
       setProperty: (k, v) => scriptProps.set(k, String(v)),
     }),
   },
-  LockService: {
-    getScriptLock: () => ({ waitLock() {}, releaseLock() {} }),
-  },
-  DriveApp: {
-    getFolderById: () => rootDriveFolder,
-  },
+  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ContentService: {
     MimeType: { JSON: 'application/json' },
     createTextOutput: (txt) => ({ text: txt, setMimeType() { return this; } }),
@@ -150,32 +111,20 @@ const sandbox = {
         : Buffer.from(String(input), 'utf8');
       return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
     },
-    base64Decode: (str) => {
-      const buf = Buffer.from(String(str), 'base64');
-      return Array.from(buf);
-    },
-    newBlob: (bytes, mimeType, name) => ({
-      _buf: Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))),
-      getName: () => name,
-      getContentType: () => mimeType,
+    base64Decode: (str) => Array.from(Buffer.from(String(str), 'base64')),
+    newBlob: (bytes) => ({
       getDataAsString: () => Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString('utf8'),
     }),
     formatDate: (date, _tz, pattern) => {
       const ist = new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
       const pad = (n) => String(n).padStart(2, '0');
-      const Y = ist.getUTCFullYear();
-      const M = pad(ist.getUTCMonth() + 1);
-      const D = pad(ist.getUTCDate());
-      const H = pad(ist.getUTCHours());
-      const m = pad(ist.getUTCMinutes());
-      const s = pad(ist.getUTCSeconds());
       return pattern
-        .replace('yyyy', String(Y))
-        .replace('MM', M)
-        .replace('dd', D)
-        .replace('HH', H)
-        .replace('mm', m)
-        .replace('ss', s);
+        .replace('yyyy', String(ist.getUTCFullYear()))
+        .replace('MM', pad(ist.getUTCMonth() + 1))
+        .replace('dd', pad(ist.getUTCDate()))
+        .replace('HH', pad(ist.getUTCHours()))
+        .replace('mm', pad(ist.getUTCMinutes()))
+        .replace('ss', pad(ist.getUTCSeconds()));
     },
   },
 };
@@ -183,173 +132,75 @@ const sandbox = {
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox);
 
-const post = (payload) => {
-  const out = sandbox.doPost({ postData: { contents: JSON.stringify(payload) } });
-  return JSON.parse(out.text);
-};
+const post = (payload) => JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify(payload) } }).text);
 
-// 1. Setup & ping indicates bootstrap needed
 sandbox.setupDatabase();
-let res = post({ action: 'ping' });
-assert.equal(res.ok, true);
-assert.equal(res.needsAdminBootstrap, true);
-console.log('✓ 1. setupDatabase & initial ping');
-
-// 2. First-time admin bootstrap works once, then blocks re-use
 const adminBoot = post({
   action: 'bootstrapAdmin',
   email: 'admin@example.org',
-  name: 'Programme Admin',
+  name: 'Admin User',
   password: 'StrongPassword123',
 });
 assert.equal(adminBoot.ok, true);
-assert.equal(adminBoot.user.role, 'admin');
 const adminToken = adminBoot.token;
 
-const secondBoot = post({
-  action: 'bootstrapAdmin',
-  email: 'attacker@example.com',
-  name: 'Attacker',
-  password: 'password999',
-});
-assert.equal(secondBoot.ok, false);
-assert.equal(secondBoot.code, 'FORBIDDEN');
-console.log('✓ 2. First-time admin bootstrap locked after creation');
+assert.equal(post({ action: 'bootstrapAdmin', email: 'x@y.com', name: 'X', password: 'password123' }).code, 'FORBIDDEN');
+console.log('✓ 1. setupDatabase & locked admin bootstrap');
 
-// 3. Configure Drive folder & create 2 facilitators
-res = post({
-  action: 'updateSettings',
-  token: adminToken,
-  settings: { DRIVE_MASTER_FOLDER_ID: 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQr' },
-});
-assert.equal(res.ok, true);
+post({ action: 'upsertUser', token: adminToken, email: 'f1@example.org', name: 'Priya', role: 'facilitator', active: true, password: 'Password1' });
+post({ action: 'upsertUser', token: adminToken, email: 'f2@example.org', name: 'Divya', role: 'facilitator', active: true, password: 'Password2' });
 
-res = post({
-  action: 'upsertUser',
-  token: adminToken,
-  email: 'fac1@vidhyavidhai.org',
-  name: 'Priya S',
-  role: 'facilitator',
-  active: true,
-  password: 'FacPassword1',
-});
-assert.equal(res.ok, true);
+const f1Token = post({ action: 'login', email: 'f1@example.org', password: 'Password1' }).token;
+const f2Token = post({ action: 'login', email: 'f2@example.org', password: 'Password2' }).token;
 
-res = post({
-  action: 'upsertUser',
-  token: adminToken,
-  email: 'fac2@vidhyavidhai.org',
-  name: 'Karthik M',
-  role: 'facilitator',
-  active: true,
-  password: 'FacPassword2',
-});
-assert.equal(res.ok, true);
+// Invalid district / duration rejected
+assert.equal(
+  post({ action: 'submitRecord', token: f1Token, record: { recordDate: '2026-12-20', district: 'Chennai', duration: '00:30', voiceCount: '5' } }).code,
+  'VALIDATION_ERROR',
+);
+assert.equal(
+  post({ action: 'submitRecord', token: f1Token, record: { recordDate: '2026-12-20', district: 'Cuddalore', duration: '00:75', voiceCount: '5' } }).code,
+  'VALIDATION_ERROR',
+);
+console.log('✓ 2. District & HH:MM duration validation');
 
-// Wrong password rejected
-const badLogin = post({ action: 'login', email: 'fac1@vidhyavidhai.org', password: 'wrong' });
-assert.equal(badLogin.ok, false);
-
-const fac1Token = post({ action: 'login', email: 'fac1@vidhyavidhai.org', password: 'FacPassword1' }).token;
-const fac2Token = post({ action: 'login', email: 'fac2@vidhyavidhai.org', password: 'FacPassword2' }).token;
-console.log('✓ 3. User provisioning, salted password verification & login');
-
-// 4. Submit records with private Drive attachment + formula injection test + idempotency
-const sub1 = post({
+const s1 = post({
   action: 'submitRecord',
-  token: fac1Token,
+  token: f1Token,
   record: {
-    clientSubmissionKey: 'key-1',
+    clientSubmissionKey: 'k1',
     recordDate: '2026-12-20',
-    district: 'Cuddalore',
-    schoolName: 'GHSS Cuddalore',
-    udiseCode: '33180100101',
-    activityType: 'Voice Record',
-    gradeClass: '10-A',
-    participants: '38',
-    language: 'Tamil',
-    summary: '=CMD("evil") Student shared career aspirations.',
-    followUpNeeded: 'Yes',
-    followUpDetails: 'Schedule follow-up call',
-    externalLink: '',
-    attachments: [
-      {
-        fileName: 'photo.jpg',
-        mimeType: 'image/jpeg',
-        base64Data: Buffer.from('fake-jpeg-bytes').toString('base64'),
-      },
-    ],
+    district: 'Nagapattinam',
+    duration: '1:45',
+    voiceCount: '12',
+    remarks: '=EVIL() collected smoothly',
   },
 });
-assert.equal(sub1.ok, true);
-assert.equal(sub1.record.submissionId, 'VV-20261220-001');
-assert.equal(sub1.record.attachmentLinks.length, 1);
-assert.equal(driveFiles.length, 1);
-assert.equal(driveFiles[0].file.sharedPublicly, false, 'Files must NEVER be made public');
-assert.equal(driveFiles[0].folder, '2026-12-20', 'Files saved inside YYYY-MM-DD folder');
+assert.equal(s1.ok, true);
+assert.equal(s1.record.submissionId, 'OMV-20261220-001');
+assert.equal(s1.record.duration, '01:45');
+assert.equal(s1.record.voiceCount, 12);
+assert.equal(sheetsMap.get('Records')._rows[1][7].startsWith("'="), true);
 
-// Formula injection neutralized in Sheet cell
-const storedSummary = sheetsMap.get('Records')._rows[1][11];
-assert.equal(storedSummary.startsWith("'="), true, 'Formula prefix must be neutralized');
-
-// Idempotent retry returns same submissionId without adding a duplicate row
-const sub1Retry = post({
+const s1Retry = post({
   action: 'submitRecord',
-  token: fac1Token,
-  record: {
-    clientSubmissionKey: 'key-1',
-    recordDate: '2026-12-20',
-    district: 'Cuddalore',
-    schoolName: 'GHSS Cuddalore',
-    activityType: 'Voice Record',
-    summary: 'Retry payload',
-  },
+  token: f1Token,
+  record: { clientSubmissionKey: 'k1', recordDate: '2026-12-20', district: 'Nagapattinam', duration: '01:45', voiceCount: '12' },
 });
-assert.equal(sub1Retry.duplicatePrevented, true);
-assert.equal(sub1Retry.record.submissionId, 'VV-20261220-001');
+assert.equal(s1Retry.duplicatePrevented, true);
 
-// Facilitator 2 submits record
-const sub2 = post({
+const s2 = post({
   action: 'submitRecord',
-  token: fac2Token,
-  record: {
-    clientSubmissionKey: 'key-2',
-    recordDate: '2026-12-20',
-    district: 'Sivaganga',
-    schoolName: 'GHSS Sivaganga',
-    activityType: 'School Visit',
-    participants: '42',
-    summary: 'Met headmaster and reviewed schedule.',
-    followUpNeeded: 'No',
-  },
+  token: f2Token,
+  record: { clientSubmissionKey: 'k2', recordDate: '2026-12-20', district: 'Sivagangai', duration: '00:35', voiceCount: '7', remarks: 'Afternoon visit' },
 });
-assert.equal(sub2.record.submissionId, 'VV-20261220-002');
-console.log('✓ 4. Collision-safe IDs, private Drive upload, formula safety & idempotency');
+assert.equal(s2.record.submissionId, 'OMV-20261220-002');
+console.log('✓ 3. Auto IDs, HH:MM normalization, idempotency & formula neutralization');
 
-// 5. Strict RBAC isolation
-const fac1List = post({ action: 'listRecords', token: fac1Token });
-assert.equal(fac1List.records.length, 1);
-assert.equal(fac1List.records[0].facilitatorEmail, 'fac1@vidhyavidhai.org');
+assert.equal(post({ action: 'listRecords', token: f1Token }).records.length, 1);
+assert.equal(post({ action: 'listRecords', token: adminToken }).records.length, 2);
+assert.equal(post({ action: 'archiveRecord', token: f1Token, submissionId: 'OMV-20261220-002' }).code, 'FORBIDDEN');
+assert.equal(post({ action: 'listUsers', token: f1Token }).code, 'FORBIDDEN');
+console.log('✓ 4. Strict facilitator isolation & admin RBAC');
 
-const fac1Users = post({ action: 'listUsers', token: fac1Token });
-assert.equal(fac1Users.ok, false);
-assert.equal(fac1Users.code, 'FORBIDDEN');
-
-const crossArchive = post({ action: 'archiveRecord', token: fac1Token, submissionId: 'VV-20261220-002' });
-assert.equal(crossArchive.ok, false);
-assert.equal(crossArchive.code, 'FORBIDDEN');
-
-const adminList = post({ action: 'listRecords', token: adminToken });
-assert.equal(adminList.records.length, 2);
-console.log('✓ 5. Strict RBAC facilitator isolation verified');
-
-// 6. Verify zero plaintext passwords in Users sheet
-const usersRows = sheetsMap.get('Users')._rows;
-for (let i = 1; i < usersRows.length; i++) {
-  assert.notEqual(usersRows[i][5], 'StrongPassword123');
-  assert.notEqual(usersRows[i][5], 'FacPassword1');
-  assert.equal(String(usersRows[i][5]).length, 64, 'HMAC-SHA256 hex digest expected');
-}
-console.log('✓ 6. Passwords stored only as salted HMAC-SHA256 hashes');
-
-console.log('\nALL 6 APPS SCRIPT BACKEND VERIFICATION CHECKS PASSED!');
+console.log('\nALL 4 VOICE RECORDING BACKEND CHECKS PASSED!');

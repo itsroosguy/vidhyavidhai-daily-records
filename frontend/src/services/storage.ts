@@ -2,7 +2,7 @@ import type { DailyRecordInput, UserProfile } from '../types/domain';
 import { getTodayIstISO, generateClientKey } from '../utils/date';
 
 const SESSION_KEY = 'vv_daily_session_v1';
-const DRAFT_KEY_PREFIX = 'vv_daily_draft_v1_';
+const DRAFT_KEY_PREFIX = 'vv_voice_draft_v2_';
 
 export interface StoredSession {
   token: string;
@@ -38,17 +38,9 @@ export function createEmptyRecordInput(): DailyRecordInput {
     clientSubmissionKey: generateClientKey(),
     recordDate: getTodayIstISO(),
     district: '',
-    schoolName: '',
-    udiseCode: '',
-    activityType: 'Voice Record',
-    gradeClass: '',
-    participants: '',
-    language: 'Tamil',
-    summary: '',
-    followUpNeeded: 'No',
-    followUpDetails: '',
-    externalLink: '',
-    attachments: [],
+    duration: '00:00',
+    voiceCount: '',
+    remarks: '',
   };
 }
 
@@ -60,7 +52,6 @@ export function loadDraft(email: string): DailyRecordInput | null {
     return {
       ...createEmptyRecordInput(),
       ...parsed,
-      attachments: [], // Never persist base64 blobs in draft storage
     };
   } catch {
     return null;
@@ -69,8 +60,7 @@ export function loadDraft(email: string): DailyRecordInput | null {
 
 export function saveDraft(email: string, draft: DailyRecordInput): void {
   try {
-    const safeDraft = { ...draft, attachments: [] };
-    localStorage.setItem(DRAFT_KEY_PREFIX + email.toLowerCase(), JSON.stringify(safeDraft));
+    localStorage.setItem(DRAFT_KEY_PREFIX + email.toLowerCase(), JSON.stringify(draft));
   } catch {
     // Ignore storage quota errors
   }

@@ -1,21 +1,21 @@
 import { RECORD_EXPORT_HEADERS } from '../config/defaults';
 import type { DailyRecord } from '../types/domain';
-import { csvCellEscape } from '../utils/validation';
+import { csvCellEscape, durationToMinutes, minutesToDuration } from '../utils/validation';
 
 export function buildExportFilename(extension: 'xlsx' | 'csv', dateFrom?: string, dateTo?: string): string {
   if (dateFrom && dateTo && dateFrom === dateTo) {
-    return `VidhyaVidhai_Daily_Records_${dateFrom}.${extension}`;
+    return `OneMillennials_Voice_Records_${dateFrom}.${extension}`;
   }
   if (dateFrom && dateTo) {
-    return `VidhyaVidhai_Records_${dateFrom}_to_${dateTo}.${extension}`;
+    return `OneMillennials_Voice_Records_${dateFrom}_to_${dateTo}.${extension}`;
   }
   if (dateFrom) {
-    return `VidhyaVidhai_Records_from_${dateFrom}.${extension}`;
+    return `OneMillennials_Voice_Records_from_${dateFrom}.${extension}`;
   }
   if (dateTo) {
-    return `VidhyaVidhai_Records_up_to_${dateTo}.${extension}`;
+    return `OneMillennials_Voice_Records_up_to_${dateTo}.${extension}`;
   }
-  return `VidhyaVidhai_All_Records.${extension}`;
+  return `OneMillennials_Voice_All_Records.${extension}`;
 }
 
 function recordToRow(r: DailyRecord): Array<string | number> {
@@ -25,74 +25,73 @@ function recordToRow(r: DailyRecord): Array<string | number> {
     r.facilitatorName,
     r.facilitatorEmail,
     r.district,
-    r.schoolName,
-    r.udiseCode,
-    r.activityType,
-    r.gradeClass,
-    r.participants,
-    r.language,
-    r.summary,
-    r.followUpNeeded,
-    r.followUpDetails,
-    r.attachmentLinks.join('\n'),
-    r.externalLink,
+    r.duration,
+    r.voiceCount,
+    r.remarks,
     r.submittedAtIst,
     r.status,
   ];
 }
 
 export interface DailySummaryGroup {
-  byDate: Array<{ date: string; records: number; participants: number; followUps: number }>;
-  byFacilitator: Array<{ name: string; email: string; records: number; participants: number }>;
-  byDistrict: Array<{ district: string; records: number; participants: number }>;
+  byDate: Array<{ date: string; entries: number; voiceCount: number; durationMinutes: number }>;
+  byDistrict: Array<{ district: string; entries: number; voiceCount: number; durationMinutes: number }>;
+  byFacilitator: Array<{ name: string; email: string; entries: number; voiceCount: number; durationMinutes: number }>;
 }
 
 export function buildSummaryGroups(records: DailyRecord[]): DailySummaryGroup {
-  const dateMap = new Map<string, { date: string; records: number; participants: number; followUps: number }>();
-  const facMap = new Map<string, { name: string; email: string; records: number; participants: number }>();
-  const distMap = new Map<string, { district: string; records: number; participants: number }>();
+  const dateMap = new Map<string, { date: string; entries: number; voiceCount: number; durationMinutes: number }>();
+  const distMap = new Map<string, { district: string; entries: number; voiceCount: number; durationMinutes: number }>();
+  const facMap = new Map<string, { name: string; email: string; entries: number; voiceCount: number; durationMinutes: number }>();
 
   for (const r of records) {
-    const d = dateMap.get(r.recordDate) ?? { date: r.recordDate, records: 0, participants: 0, followUps: 0 };
-    d.records += 1;
-    d.participants += r.participants || 0;
-    if (r.followUpNeeded === 'Yes') d.followUps += 1;
+    const mins = durationToMinutes(r.duration);
+
+    const d = dateMap.get(r.recordDate) ?? { date: r.recordDate, entries: 0, voiceCount: 0, durationMinutes: 0 };
+    d.entries += 1;
+    d.voiceCount += r.voiceCount || 0;
+    d.durationMinutes += mins;
     dateMap.set(r.recordDate, d);
 
-    const facKey = r.facilitatorEmail.toLowerCase();
-    const f = facMap.get(facKey) ?? { name: r.facilitatorName, email: r.facilitatorEmail, records: 0, participants: 0 };
-    f.records += 1;
-    f.participants += r.participants || 0;
-    facMap.set(facKey, f);
-
     const distKey = r.district || 'Unspecified';
-    const dist = distMap.get(distKey) ?? { district: distKey, records: 0, participants: 0 };
-    dist.records += 1;
-    dist.participants += r.participants || 0;
+    const dist = distMap.get(distKey) ?? { district: distKey, entries: 0, voiceCount: 0, durationMinutes: 0 };
+    dist.entries += 1;
+    dist.voiceCount += r.voiceCount || 0;
+    dist.durationMinutes += mins;
     distMap.set(distKey, dist);
+
+    const facKey = r.facilitatorEmail.toLowerCase();
+    const f = facMap.get(facKey) ?? {
+      name: r.facilitatorName,
+      email: r.facilitatorEmail,
+      entries: 0,
+      voiceCount: 0,
+      durationMinutes: 0,
+    };
+    f.entries += 1;
+    f.voiceCount += r.voiceCount || 0;
+    f.durationMinutes += mins;
+    facMap.set(facKey, f);
   }
 
   return {
     byDate: [...dateMap.values()].sort((a, b) => b.date.localeCompare(a.date)),
-    byFacilitator: [...facMap.values()].sort((a, b) => b.records - a.records || a.name.localeCompare(b.name)),
-    byDistrict: [...distMap.values()].sort((a, b) => b.records - a.records),
+    byDistrict: [...distMap.values()].sort((a, b) => b.voiceCount - a.voiceCount),
+    byFacilitator: [...facMap.values()].sort((a, b) => b.voiceCount - a.voiceCount || a.name.localeCompare(b.name)),
   };
 }
 
-/**
- * Generates an Excel (.xlsx) workbook buffer (code-split lazy import of ExcelJS).
- */
 export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuffer> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Vidhya Vidhai Daily Records';
+  wb.creator = 'One Millennials Voice · Daily Records';
   wb.created = new Date();
 
   const ws = wb.addWorksheet('Records', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
 
-  const colWidths = [18, 13, 22, 28, 15, 32, 15, 20, 14, 14, 12, 42, 14, 28, 34, 32, 20, 12];
+  const colWidths = [20, 14, 22, 28, 16, 16, 26, 38, 22, 13];
   ws.columns = RECORD_EXPORT_HEADERS.map((header, i) => ({
     header,
     key: `col_${i}`,
@@ -105,24 +104,20 @@ export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuf
     cell.font = { bold: true, color: { argb: 'FFFAF8F2' }, size: 11 };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A1B2C' } };
     cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-    cell.border = {
-      bottom: { style: 'medium', color: { argb: 'FF1EA7FF' } },
-    };
+    cell.border = { bottom: { style: 'medium', color: { argb: 'FF1EA7FF' } } };
   });
 
   for (const rec of records) {
     const row = ws.addRow(recordToRow(rec));
     row.eachCell((cell, colNumber) => {
-      cell.alignment = { vertical: 'top', wrapText: colNumber === 12 || colNumber === 14 || colNumber === 15 };
-      if (colNumber === 1 || colNumber === 2 || colNumber === 7 || colNumber === 9 || colNumber === 17) {
+      cell.alignment = { vertical: 'top', wrapText: colNumber === 8 };
+      if (colNumber === 1 || colNumber === 2 || colNumber === 6 || colNumber === 9) {
         cell.numFmt = '@';
       }
-      if (colNumber === 10) {
+      if (colNumber === 7) {
         cell.numFmt = '#,##0';
       }
-      cell.border = {
-        bottom: { style: 'thin', color: { argb: 'FFDFD7C2' } },
-      };
+      cell.border = { bottom: { style: 'thin', color: { argb: 'FFDFD7C2' } } };
     });
   }
 
@@ -131,7 +126,7 @@ export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuf
     to: { row: Math.max(records.length + 1, 1), column: RECORD_EXPORT_HEADERS.length },
   };
 
-  // Second sheet: Daily Summary
+  // Summary tab
   const summaryWs = wb.addWorksheet('Daily Summary');
   const groups = buildSummaryGroups(records);
 
@@ -143,29 +138,33 @@ export async function buildExcelBuffer(records: DailyRecord[]): Promise<ArrayBuf
       cell.font = { bold: true, color: { argb: 'FFFAF8F2' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0A1B2C' } };
     });
-    for (const r of rows) {
-      summaryWs.addRow(r);
-    }
+    for (const r of rows) summaryWs.addRow(r);
     summaryWs.addRow([]);
   };
 
   addSection(
     'By Date',
-    ['Date', 'Records', 'Participants', 'Follow-ups'],
-    groups.byDate.map((d) => [d.date, d.records, d.participants, d.followUps]),
+    ['Date', 'Entries', 'Voice Recordings', 'Total Duration (HH:MM)'],
+    groups.byDate.map((d) => [d.date, d.entries, d.voiceCount, minutesToDuration(d.durationMinutes)]),
   );
   addSection(
     'By District',
-    ['District', 'Records', 'Participants'],
-    groups.byDistrict.map((d) => [d.district, d.records, d.participants]),
+    ['District', 'Entries', 'Voice Recordings', 'Total Duration (HH:MM)'],
+    groups.byDistrict.map((d) => [d.district, d.entries, d.voiceCount, minutesToDuration(d.durationMinutes)]),
   );
   addSection(
     'By Facilitator',
-    ['Facilitator Name', 'Email', 'Records', 'Participants'],
-    groups.byFacilitator.map((f) => [f.name, f.email, f.records, f.participants]),
+    ['Facilitator Name', 'Email', 'Entries', 'Voice Recordings', 'Total Duration (HH:MM)'],
+    groups.byFacilitator.map((f) => [
+      f.name,
+      f.email,
+      f.entries,
+      f.voiceCount,
+      minutesToDuration(f.durationMinutes),
+    ]),
   );
 
-  summaryWs.columns = [{ width: 26 }, { width: 32 }, { width: 16 }, { width: 16 }];
+  summaryWs.columns = [{ width: 26 }, { width: 32 }, { width: 14 }, { width: 18 }, { width: 22 }];
 
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }

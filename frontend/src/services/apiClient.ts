@@ -1,17 +1,15 @@
-import { DEFAULT_MAX_UPLOAD_MB, PROGRAMME_NAME } from '../config/defaults';
-import { SEED_SCHOOLS } from '../data/schools';
+import { PROGRAMME_NAME } from '../config/defaults';
 import { SEED_USERS } from '../data/seedUsers';
 import type {
   AppSettings,
   DailyRecord,
   DailyRecordInput,
-  SchoolDirectoryItem,
   ServerHealth,
   UserProfile,
 } from '../types/domain';
 import { getNowIstDateTime, getTodayIstISO } from '../utils/date';
 
-const DEMO_DB_KEY = 'vv_daily_demo_db_v1';
+const DEMO_DB_KEY = 'vv_voice_demo_db_v2';
 
 interface DemoUser extends UserProfile {
   password: string;
@@ -47,13 +45,13 @@ function loadDemoDb(): DemoDb {
 
   const today = getTodayIstISO();
   const sampleAdmin = SEED_USERS.find((u) => u.role === 'admin') ?? {
-    email: 'admin@vidhyavidhai.org',
-    name: 'Admin User',
+    email: 'admin@example.org',
+    name: 'Demo Admin',
     role: 'admin' as const,
   };
   const sampleFac = SEED_USERS.find((u) => u.role === 'facilitator') ?? {
-    email: 'facilitator@vidhyavidhai.org',
-    name: 'Sample Facilitator',
+    email: 'facilitator@example.org',
+    name: 'Demo Facilitator',
     role: 'facilitator' as const,
   };
 
@@ -80,32 +78,20 @@ function loadDemoDb(): DemoDb {
     ],
     records: [
       {
-        submissionId: `VV-${today.replace(/-/g, '')}-001`,
+        submissionId: `OMV-${today.replace(/-/g, '')}-001`,
         recordDate: today,
         facilitatorName: sampleFac.name,
         facilitatorEmail: sampleFac.email,
-        district: SEED_SCHOOLS[0]?.district || 'Cuddalore',
-        schoolName: SEED_SCHOOLS[0]?.schoolName || 'Government Higher Secondary School',
-        udiseCode: SEED_SCHOOLS[0]?.udiseCode || '',
-        activityType: 'Voice Record',
-        gradeClass: '10-A',
-        participants: 38,
-        language: 'Tamil',
-        summary: 'Students shared daily reflections on future careers and asked follow-up questions about robotics.',
-        followUpNeeded: 'No',
-        followUpDetails: '',
-        attachmentLinks: [],
-        externalLink: '',
+        district: 'Nagapattinam',
+        duration: '01:15',
+        voiceCount: 12,
+        remarks: 'Sample voice recording batch collected.',
         submittedAtIst: getNowIstDateTime(),
         status: 'SUBMITTED',
         clientSubmissionKey: 'demo-seed-1',
       },
     ],
-    settings: {
-      PROGRAMME_NAME,
-      DRIVE_MASTER_FOLDER_ID: '',
-      MAX_UPLOAD_MB: String(DEFAULT_MAX_UPLOAD_MB),
-    },
+    settings: { PROGRAMME_NAME },
   };
 
   saveDemoDb(initial);
@@ -124,10 +110,7 @@ async function callAppsScript<T>(payload: Record<string, unknown>): Promise<T> {
   const endpoint = getConfiguredEndpoint();
   const res = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      // text/plain avoids CORS OPTIONS preflight failures on Google Apps Script Web Apps
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(payload),
     redirect: 'follow',
   });
@@ -172,6 +155,12 @@ function demoTokenToUser(token: string, db: DemoDb): UserProfile {
   return stripDemoPassword(found);
 }
 
+function normalizeDuration(val: string): string {
+  const parts = String(val || '00:00').trim().split(':');
+  if (parts.length !== 2) return '00:00';
+  return `${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}`;
+}
+
 export const apiClient = {
   async ping(): Promise<ServerHealth> {
     if (!isLiveMode()) {
@@ -182,8 +171,6 @@ export const apiClient = {
         service: 'local-demo-sandbox',
         timezone: 'Asia/Kolkata',
         programmeName: db.settings.PROGRAMME_NAME || PROGRAMME_NAME,
-        driveConfigured: false,
-        maxUploadMb: Number(db.settings.MAX_UPLOAD_MB || DEFAULT_MAX_UPLOAD_MB),
         recordCount: db.records.filter((r) => r.status !== 'ARCHIVED').length,
         userCount: db.users.length,
         needsAdminBootstrap: false,
@@ -196,12 +183,7 @@ export const apiClient = {
   },
 
   async bootstrapAdmin(email: string, name: string, password: string): Promise<{ token: string; user: UserProfile }> {
-    return callAppsScript({
-      action: 'bootstrapAdmin',
-      email,
-      name,
-      password,
-    });
+    return callAppsScript({ action: 'bootstrapAdmin', email, name, password });
   },
 
   async login(email: string, password: string): Promise<{ token: string; user: UserProfile }> {
@@ -218,9 +200,7 @@ export const apiClient = {
   },
 
   async me(token: string): Promise<UserProfile> {
-    if (!isLiveMode()) {
-      return demoTokenToUser(token, loadDemoDb());
-    }
+    if (!isLiveMode()) return demoTokenToUser(token, loadDemoDb());
     const res = await callAppsScript<{ user: UserProfile }>({ action: 'me', token });
     return res.user;
   },
@@ -240,19 +220,6 @@ export const apiClient = {
     await callAppsScript({ action: 'changePassword', token, currentPassword, newPassword });
   },
 
-  async listSchools(token: string): Promise<SchoolDirectoryItem[]> {
-    if (!isLiveMode()) return SEED_SCHOOLS;
-    try {
-      const res = await callAppsScript<{ schools: SchoolDirectoryItem[] }>({
-        action: 'listSchools',
-        token,
-      });
-      return res.schools.length > 0 ? res.schools : SEED_SCHOOLS;
-    } catch {
-      return SEED_SCHOOLS;
-    }
-  },
-
   async submitRecord(
     token: string,
     record: DailyRecordInput,
@@ -264,7 +231,7 @@ export const apiClient = {
       if (existing) return { record: existing, duplicatePrevented: true };
 
       const compactDate = record.recordDate.replace(/-/g, '');
-      const prefix = `VV-${compactDate}-`;
+      const prefix = `OMV-${compactDate}-`;
       const maxSeq = db.records
         .filter((r) => r.submissionId.startsWith(prefix))
         .reduce((max, r) => Math.max(max, Number(r.submissionId.slice(prefix.length)) || 0), 0);
@@ -276,17 +243,9 @@ export const apiClient = {
         facilitatorName: user.name,
         facilitatorEmail: user.email,
         district: record.district.trim(),
-        schoolName: record.schoolName.trim(),
-        udiseCode: record.udiseCode.trim(),
-        activityType: record.activityType.trim(),
-        gradeClass: record.gradeClass.trim(),
-        participants: record.participants.trim() === '' ? 0 : Number(record.participants),
-        language: record.language.trim(),
-        summary: record.summary.trim(),
-        followUpNeeded: record.followUpNeeded,
-        followUpDetails: record.followUpDetails.trim(),
-        attachmentLinks: record.attachments.map((a) => `local-demo://${a.fileName}`),
-        externalLink: record.externalLink.trim(),
+        duration: normalizeDuration(record.duration),
+        voiceCount: Number(record.voiceCount),
+        remarks: record.remarks.trim(),
         submittedAtIst: getNowIstDateTime(),
         status: 'SUBMITTED',
         clientSubmissionKey: record.clientSubmissionKey,
@@ -296,7 +255,14 @@ export const apiClient = {
       return { record: created };
     }
 
-    return callAppsScript({ action: 'submitRecord', token, record });
+    return callAppsScript({
+      action: 'submitRecord',
+      token,
+      record: {
+        ...record,
+        duration: normalizeDuration(record.duration),
+      },
+    });
   },
 
   async listRecords(token: string): Promise<DailyRecord[]> {
@@ -412,9 +378,7 @@ export const apiClient = {
   },
 
   async getSettings(token: string): Promise<AppSettings> {
-    if (!isLiveMode()) {
-      return loadDemoDb().settings;
-    }
+    if (!isLiveMode()) return loadDemoDb().settings;
     const res = await callAppsScript<{ settings: AppSettings }>({ action: 'getSettings', token });
     return res.settings;
   },
@@ -426,11 +390,7 @@ export const apiClient = {
       saveDemoDb(db);
       return db.settings;
     }
-    const res = await callAppsScript<{ settings: AppSettings }>({
-      action: 'updateSettings',
-      token,
-      settings,
-    });
+    const res = await callAppsScript<{ settings: AppSettings }>({ action: 'updateSettings', token, settings });
     return res.settings;
   },
 };

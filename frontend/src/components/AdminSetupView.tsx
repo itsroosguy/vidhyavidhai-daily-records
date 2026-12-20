@@ -15,9 +15,7 @@ export const AdminSetupView: React.FC<AdminSetupViewProps> = ({
   onRefreshHealth,
 }) => {
   const [settings, setSettings] = useState<AppSettings>({
-    PROGRAMME_NAME: 'Vidhya Vidhai Daily Records',
-    DRIVE_MASTER_FOLDER_ID: '',
-    MAX_UPLOAD_MB: '15',
+    PROGRAMME_NAME: 'One Millennials Voice · Daily Records',
   });
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -46,13 +44,13 @@ export const AdminSetupView: React.FC<AdminSetupViewProps> = ({
   };
 
   return (
-    <div className="w-full max-w-[920px] mx-auto space-y-5">
+    <div className="w-full max-w-[820px] mx-auto space-y-5">
       <div className="vv-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold text-[#0A1B2C]">Google Sheet Connection & Setup</h1>
+            <h1 className="text-xl font-semibold text-[#0A1B2C]">Google Sheet Connection</h1>
             <p className="text-xs text-[#33475B] mt-0.5">
-              Zero OAuth tokens, zero 7-day expiry — runs directly inside your Google Sheet via Apps Script.
+              Zero OAuth tokens, zero 7-day expiry — connected straight to your Google Sheet.
             </p>
           </div>
           <button type="button" onClick={onRefreshHealth} className="vv-btn-secondary text-xs py-2 px-3">
@@ -74,7 +72,7 @@ export const AdminSetupView: React.FC<AdminSetupViewProps> = ({
             <p className="text-xs break-all">
               {isLiveMode()
                 ? `Endpoint: ${getActiveEndpoint()} · Records: ${health?.recordCount ?? 0} · Users: ${health?.userCount ?? 0}`
-                : 'Set VITE_APPS_SCRIPT_URL in Vercel/Netlify environment variables (and redeploy) to connect your live Google Sheet.'}
+                : 'Set VITE_APPS_SCRIPT_URL to connect your Google Sheet.'}
             </p>
           </div>
         </div>
@@ -92,36 +90,6 @@ export const AdminSetupView: React.FC<AdminSetupViewProps> = ({
               className="vv-input"
             />
           </div>
-          <div>
-            <label htmlFor="set-drive" className="block text-sm font-medium text-[#0A1B2C] mb-1">
-              Google Drive Master Folder ID or URL (optional)
-            </label>
-            <p className="text-xs text-[#33475B] mb-1.5">
-              Leave blank to use External Links only (recommended if Drive storage is near 15 GB). Uploaded files stay strictly private.
-            </p>
-            <input
-              id="set-drive"
-              type="text"
-              placeholder="Paste Drive folder URL or ID..."
-              value={settings.DRIVE_MASTER_FOLDER_ID}
-              onChange={(e) => setSettings({ ...settings, DRIVE_MASTER_FOLDER_ID: e.target.value })}
-              className="vv-input"
-            />
-          </div>
-          <div>
-            <label htmlFor="set-mb" className="block text-sm font-medium text-[#0A1B2C] mb-1">
-              Max single upload size (MB)
-            </label>
-            <input
-              id="set-mb"
-              type="number"
-              min={1}
-              max={25}
-              value={settings.MAX_UPLOAD_MB}
-              onChange={(e) => setSettings({ ...settings, MAX_UPLOAD_MB: e.target.value })}
-              className="vv-input max-w-[140px] vv-num"
-            />
-          </div>
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" disabled={saving} className="vv-btn-primary text-sm">
               <Save className="w-4 h-4" aria-hidden="true" />
@@ -135,18 +103,6 @@ export const AdminSetupView: React.FC<AdminSetupViewProps> = ({
             )}
           </div>
         </form>
-      </div>
-
-      <div className="vv-card p-5 space-y-3 text-sm text-[#243647]">
-        <h2 className="text-base font-semibold text-[#0A1B2C]">Quick 5-Minute Live Setup</h2>
-        <ol className="list-decimal list-inside space-y-2">
-          <li>Create a new Google Sheet (keep General Access set to <strong>Restricted</strong>).</li>
-          <li>Click <strong>Extensions → Apps Script</strong>, paste <code>apps-script/Code.gs</code>, and save.</li>
-          <li>Click <strong>Run → setupDatabase</strong> and approve the one-time Google prompt.</li>
-          <li>Click <strong>Deploy → New deployment → Web app</strong> (Execute as: <strong>Me</strong>, Who has access: <strong>Anyone</strong>).</li>
-          <li>Copy the Web app URL (ends in <code>/exec</code>) into <code>VITE_APPS_SCRIPT_URL</code> on your Vercel or Netlify temp site and redeploy.</li>
-          <li>Open your temp site URL — it guides you through <strong>First-time Admin Setup</strong> automatically.</li>
-        </ol>
       </div>
     </div>
   );

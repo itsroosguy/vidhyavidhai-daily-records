@@ -1,52 +1,45 @@
 /**
- * Vidhya Vidhai Daily Records — Google Apps Script Backend
+ * One Millennials Voice · Daily Records — Google Apps Script Backend
  *
+ * Clean 7-field daily voice recording collector backed directly by Google Sheets.
  * Zero OAuth Playground, zero 7-day token expiry, zero custom-domain block.
- * Runs directly as the Sheet owner inside your Google Sheet.
  *
- * Setup (one time, ~2 minutes):
- *   1. Open your Google Sheet -> Extensions -> Apps Script.
- *   2. Replace Code.gs with this file (and enable appsscript.json in Project Settings if desired).
- *   3. Click Run -> setupDatabase (approve the Google prompt once).
- *   4. Click Deploy -> New deployment -> Web app:
- *        - Execute as: Me
- *        - Who has access: Anyone
- *   5. Copy the Web app URL (ends in /exec) into your site's VITE_APPS_SCRIPT_URL setting.
- *
- * Optional: In the "Settings" tab, set DRIVE_MASTER_FOLDER_ID to store uploaded files privately
- * inside Facilitator Name / YYYY-MM-DD / Type_date_time. Files are NEVER made public.
+ * Exact "Records" tab columns (11):
+ *   1. Submission ID (OMV-YYYYMMDD-001)
+ *   2. Date (YYYY-MM-DD)
+ *   3. Facilitator Name (auto-filled from login)
+ *   4. Facilitator Email (auto-filled from login)
+ *   5. District (Nagapattinam | Cuddalore | Sivagangai)
+ *   6. Duration (HH:MM)
+ *   7. No. of Voice Recordings Collected
+ *   8. Remarks
+ *   9. Submitted Date (IST) (auto-fixed server-side)
+ *  10. Status (SUBMITTED | ARCHIVED)
+ *  11. Client Submission Key (idempotency)
  */
 
 var VV_TIMEZONE = 'Asia/Kolkata';
-var VV_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60; // 7-day user login session (backend itself never expires)
+var VV_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 var VV_HASH_ROUNDS = 500;
-var VV_MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per file (protects Drive quota & Apps Script limits)
 
 var VV_TABS = {
   RECORDS: 'Records',
   USERS: 'Users',
-  SCHOOLS: 'Schools',
   SETTINGS: 'Settings',
 };
 
+var VV_ALLOWED_DISTRICTS = ['Nagapattinam', 'Cuddalore', 'Sivagangai'];
+
 var VV_RECORD_HEADERS = [
   'Submission ID',
-  'Record Date',
+  'Date',
   'Facilitator Name',
   'Facilitator Email',
   'District',
-  'School Name',
-  'UDISE Code',
-  'Activity Type',
-  'Grade / Class',
-  'Students / Participants',
-  'Language',
-  'Summary / Notes',
-  'Follow-up Needed',
-  'Follow-up Details',
-  'Attachment Link(s)',
-  'External Link',
-  'Submitted at (IST)',
+  'Duration (HH:MM)',
+  'No. of Voice Recordings Collected',
+  'Remarks',
+  'Submitted Date (IST)',
   'Status',
   'Client Submission Key',
 ];
@@ -63,26 +56,7 @@ var VV_USER_HEADERS = [
   'Last Login (IST)',
 ];
 
-var VV_SCHOOL_HEADERS = [
-  'UDISE Code',
-  'School Name',
-  'District',
-  'School Type',
-  'PIN Code',
-];
-
 var VV_SETTINGS_HEADERS = ['Key', 'Value', 'Description'];
-
-var VV_ALLOWED_MIME_PREFIXES = [
-  'image/',
-  'audio/',
-  'video/',
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.',
-  'text/plain',
-  'text/csv',
-];
 
 /* -------------------------------------------------------------------------- */
 /* Sheet Menu & One-Time Setup                                                */
@@ -90,7 +64,7 @@ var VV_ALLOWED_MIME_PREFIXES = [
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('Vidhya Vidhai')
+    .createMenu('One Millennials Voice')
     .addItem('1. Setup / Repair Database Tabs', 'setupDatabase')
     .addItem('2. Check Health & Counts', 'showHealthDialog')
     .addToUi();
@@ -102,44 +76,29 @@ function setupDatabase() {
     throw new Error('Open this script from inside your target Google Sheet (Extensions -> Apps Script).');
   }
 
-  ensureTab_(ss, VV_TABS.RECORDS, VV_RECORD_HEADERS, [1, 2, 4, 7, 9, 17, 19]);
+  ensureTab_(ss, VV_TABS.RECORDS, VV_RECORD_HEADERS, [1, 2, 4, 6, 9, 11]);
   ensureTab_(ss, VV_TABS.USERS, VV_USER_HEADERS, [1, 2, 3, 5, 6, 7, 8, 9]);
-  ensureTab_(ss, VV_TABS.SCHOOLS, VV_SCHOOL_HEADERS, [1, 5]);
   var settingsSheet = ensureTab_(ss, VV_TABS.SETTINGS, VV_SETTINGS_HEADERS, [1, 2]);
 
   seedDefaultSettings_(settingsSheet);
-  getSessionSecret_(); // Ensures HMAC secret exists in Script Properties
+  getSessionSecret_();
 
   return {
     ok: true,
-    tabs: [VV_TABS.RECORDS, VV_TABS.USERS, VV_TABS.SCHOOLS, VV_TABS.SETTINGS],
+    tabs: [VV_TABS.RECORDS, VV_TABS.USERS, VV_TABS.SETTINGS],
     message: 'Database tabs ready.',
   };
 }
 
 function showHealthDialog() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var recCount = Math.max(0, (ss.getSheetByName(VV_TABS.RECORDS)?.getLastRow() || 1) - 1);
-  var userCount = Math.max(0, (ss.getSheetByName(VV_TABS.USERS)?.getLastRow() || 1) - 1);
-  var schoolCount = Math.max(0, (ss.getSheetByName(VV_TABS.SCHOOLS)?.getLastRow() || 1) - 1);
+  var recCount = Math.max(0, ((ss.getSheetByName(VV_TABS.RECORDS) && ss.getSheetByName(VV_TABS.RECORDS).getLastRow()) || 1) - 1);
+  var userCount = Math.max(0, ((ss.getSheetByName(VV_TABS.USERS) && ss.getSheetByName(VV_TABS.USERS).getLastRow()) || 1) - 1);
   SpreadsheetApp.getUi().alert(
-    'Vidhya Vidhai Daily Records',
-    'Records: ' + recCount + '\nUsers: ' + userCount + '\nSchools: ' + schoolCount + '\nTime zone: ' + VV_TIMEZONE,
+    'One Millennials Voice · Daily Records',
+    'Records: ' + recCount + '\nUsers: ' + userCount + '\nTime zone: ' + VV_TIMEZONE,
     SpreadsheetApp.getUi().ButtonSet.OK
   );
-}
-
-/**
- * Optional manual helper: run from Apps Script editor to set/reset an admin password directly.
- */
-function setAdminPasswordManual(email, fullName, password) {
-  var normEmail = normalizeEmail_(email);
-  if (!normEmail || !password || String(password).length < 6) {
-    throw new Error('Provide a valid email and a password of at least 6 characters.');
-  }
-  setupDatabase();
-  var res = upsertUserInternal_(normEmail, fullName || normEmail.split('@')[0], 'admin', true, String(password));
-  return res;
 }
 
 function ensureTab_(ss, name, headers, textColIndexes1Based) {
@@ -149,16 +108,7 @@ function ensureTab_(ss, name, headers, textColIndexes1Based) {
   }
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-  } else {
-    var existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
-    var headerMatches = headers.every(function (h, i) {
-      return String(existing[i] || '').trim() === h;
-    });
-    if (!headerMatches && existing.every(function (v) { return String(v || '').trim() === ''; })) {
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    }
   }
-
   var headerRange = sheet.getRange(1, 1, 1, headers.length);
   headerRange
     .setBackground('#0A1B2C')
@@ -183,15 +133,8 @@ function seedDefaultSettings_(settingsSheet) {
   for (var r = 1; r < rows.length; r++) {
     existingKeys[String(rows[r][0] || '').trim()] = true;
   }
-  var defaults = [
-    ['PROGRAMME_NAME', 'Vidhya Vidhai Daily Records', 'Display name shown in the web app'],
-    ['DRIVE_MASTER_FOLDER_ID', '', 'Optional private Google Drive folder ID for uploaded photos/docs/audio'],
-    ['MAX_UPLOAD_MB', '15', 'Maximum single attachment size in MB'],
-  ];
-  for (var i = 0; i < defaults.length; i++) {
-    if (!existingKeys[defaults[i][0]]) {
-      settingsSheet.appendRow(defaults[i]);
-    }
+  if (!existingKeys.PROGRAMME_NAME) {
+    settingsSheet.appendRow(['PROGRAMME_NAME', 'One Millennials Voice · Daily Records', 'Display name shown in the web app']);
   }
 }
 
@@ -235,8 +178,6 @@ function doPost(e) {
         return jsonResponse_(handleListRecords_(body));
       case 'archiveRecord':
         return jsonResponse_(handleArchiveRecord_(body));
-      case 'listSchools':
-        return jsonResponse_(handleListSchools_(body));
       case 'listUsers':
         return jsonResponse_(handleListUsers_(body));
       case 'upsertUser':
@@ -395,11 +336,9 @@ function handlePing_() {
   var settings = getSettingsMap_();
   return {
     ok: true,
-    service: 'vidhyavidhai-daily-records',
+    service: 'one-millennials-voice',
     timezone: VV_TIMEZONE,
-    programmeName: settings.PROGRAMME_NAME || 'Vidhya Vidhai Daily Records',
-    driveConfigured: Boolean(getDriveMasterFolderId_(settings)),
-    maxUploadMb: Number(settings.MAX_UPLOAD_MB || 15),
+    programmeName: settings.PROGRAMME_NAME || 'One Millennials Voice · Daily Records',
     recordCount: recSheet ? Math.max(0, recSheet.getLastRow() - 1) : 0,
     userCount: users.length,
     needsAdminBootstrap: !hasConfiguredAdmin,
@@ -435,11 +374,7 @@ function handleBootstrapAdmin_(body) {
 
     var user = upsertUserInternal_(email, name, 'admin', true, password);
     var token = createSessionToken_(user);
-    return {
-      ok: true,
-      token: token,
-      user: publicUser_(user),
-    };
+    return { ok: true, token: token, user: publicUser_(user) };
   } finally {
     lock.releaseLock();
   }
@@ -464,11 +399,7 @@ function handleLogin_(body) {
 
   updateUserLastLogin_(email);
   var token = createSessionToken_(user);
-  return {
-    ok: true,
-    token: token,
-    user: publicUser_(user),
-  };
+  return { ok: true, token: token, user: publicUser_(user) };
 }
 
 function handleMe_(body) {
@@ -501,49 +432,27 @@ function handleSubmitRecord_(body) {
 
   var recordDate = String(payload.recordDate || '').trim();
   var district = String(payload.district || '').trim();
-  var schoolName = String(payload.schoolName || '').trim();
-  var udiseCode = String(payload.udiseCode || '').replace(/\s+/g, '').trim();
-  var activityType = String(payload.activityType || '').trim();
-  var gradeClass = String(payload.gradeClass || '').trim();
-  var participantsRaw = String(payload.participants === undefined || payload.participants === null ? '' : payload.participants).trim();
-  var language = String(payload.language || '').trim();
-  var summary = String(payload.summary || '').trim();
-  var followUpNeeded = String(payload.followUpNeeded || 'No').trim() === 'Yes' ? 'Yes' : 'No';
-  var followUpDetails = String(payload.followUpDetails || '').trim();
-  var externalLink = String(payload.externalLink || '').trim();
+  var duration = String(payload.duration || '').trim();
+  var voiceCountRaw = String(payload.voiceCount === undefined || payload.voiceCount === null ? '' : payload.voiceCount).trim();
+  var remarks = String(payload.remarks || '').trim();
   var clientKey = String(payload.clientSubmissionKey || '').trim();
-  var attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(recordDate)) {
-    throw makeError_('VALIDATION_ERROR', 'Record date must be in YYYY-MM-DD format.');
+    throw makeError_('VALIDATION_ERROR', 'Date must be in YYYY-MM-DD format.');
   }
-  if (!district) {
-    throw makeError_('VALIDATION_ERROR', 'Select a district.');
+  if (VV_ALLOWED_DISTRICTS.indexOf(district) === -1) {
+    throw makeError_('VALIDATION_ERROR', 'Select Nagapattinam, Cuddalore, or Sivagangai.');
   }
-  if (!schoolName) {
-    throw makeError_('VALIDATION_ERROR', 'Enter or select a school name.');
+  if (!/^\d{1,2}:[0-5]\d$/.test(duration)) {
+    throw makeError_('VALIDATION_ERROR', 'Enter duration as HH:MM (for example 00:45 or 01:30).');
   }
-  if (udiseCode && !/^\d{11}$/.test(udiseCode)) {
-    throw makeError_('VALIDATION_ERROR', 'UDISE code must be exactly 11 digits (or leave blank).');
-  }
-  if (!activityType) {
-    throw makeError_('VALIDATION_ERROR', 'Select an activity type.');
-  }
-  var participants = participantsRaw === '' ? 0 : Number(participantsRaw);
-  if (!Number.isInteger(participants) || participants < 0 || participants > 10000) {
-    throw makeError_('VALIDATION_ERROR', 'Students / Participants must be a whole number (0–10000).');
-  }
-  if (!summary || summary.length < 5) {
-    throw makeError_('VALIDATION_ERROR', 'Enter a short summary (at least 5 characters).');
-  }
-  if (followUpNeeded === 'Yes' && !followUpDetails) {
-    throw makeError_('VALIDATION_ERROR', 'Add follow-up details when Follow-up Needed is Yes.');
-  }
-  if (externalLink && !/^https?:\/\//i.test(externalLink)) {
-    throw makeError_('VALIDATION_ERROR', 'External link must start with https:// or http://.');
-  }
-  if (attachments.length > 5) {
-    throw makeError_('VALIDATION_ERROR', 'Attach at most 5 files per record (use External Link for more).');
+  // Normalize single-digit hour like "1:30" -> "01:30"
+  var dParts = duration.split(':');
+  duration = (dParts[0].length === 1 ? '0' + dParts[0] : dParts[0]) + ':' + dParts[1];
+
+  var voiceCount = Number(voiceCountRaw);
+  if (voiceCountRaw === '' || !Number.isInteger(voiceCount) || voiceCount < 0 || voiceCount > 10000) {
+    throw makeError_('VALIDATION_ERROR', 'No. of Voice Recordings Collected must be a whole number (0–10000).');
   }
 
   var lock = LockService.getScriptLock();
@@ -556,30 +465,17 @@ function handleSubmitRecord_(body) {
       sheet = ss.getSheetByName(VV_TABS.RECORDS);
     }
 
-    // Idempotency check so double-taps on mobile never duplicate a row
-    if (clientKey) {
+    // Idempotency check so double-taps never duplicate a row
+    if (clientKey && sheet.getLastRow() >= 2) {
       var existingValues = sheet.getDataRange().getValues();
       for (var r = 1; r < existingValues.length; r++) {
-        if (String(existingValues[r][18] || '').trim() === clientKey) {
+        if (String(existingValues[r][10] || '').trim() === clientKey) {
           return {
             ok: true,
             duplicatePrevented: true,
             record: rowToRecord_(existingValues[r]),
           };
         }
-      }
-    }
-
-    var attachmentUrls = [];
-    if (attachments.length > 0) {
-      var settings = getSettingsMap_();
-      var folderId = getDriveMasterFolderId_(settings);
-      var maxMb = Math.min(Number(settings.MAX_UPLOAD_MB || 15), 25);
-      var maxBytes = maxMb * 1024 * 1024;
-      for (var a = 0; a < attachments.length; a++) {
-        var fileObj = attachments[a] || {};
-        var savedUrl = savePrivateAttachment_(folderId, user.name, recordDate, activityType, fileObj, maxBytes);
-        attachmentUrls.push(savedUrl);
       }
     }
 
@@ -591,36 +487,23 @@ function handleSubmitRecord_(body) {
       recordDate,
       safeCell_(user.name),
       user.email,
-      safeCell_(district),
-      safeCell_(schoolName),
-      udiseCode,
-      safeCell_(activityType),
-      safeCell_(gradeClass),
-      participants,
-      safeCell_(language),
-      safeCell_(summary),
-      followUpNeeded,
-      safeCell_(followUpDetails),
-      attachmentUrls.join('\n'),
-      safeCell_(externalLink),
+      district,
+      duration,
+      voiceCount,
+      safeCell_(remarks),
       submittedAt,
       'SUBMITTED',
       clientKey,
     ];
 
     var targetRow = sheet.getLastRow() + 1;
-    var range = sheet.getRange(targetRow, 1, 1, VV_RECORD_HEADERS.length);
     sheet.getRange(targetRow, 1, 1, 2).setNumberFormat('@');
-    sheet.getRange(targetRow, 7).setNumberFormat('@');
+    sheet.getRange(targetRow, 6).setNumberFormat('@');
     sheet.getRange(targetRow, 9).setNumberFormat('@');
-    sheet.getRange(targetRow, 17).setNumberFormat('@');
-    sheet.getRange(targetRow, 19).setNumberFormat('@');
-    range.setValues([row]);
+    sheet.getRange(targetRow, 11).setNumberFormat('@');
+    sheet.getRange(targetRow, 1, 1, VV_RECORD_HEADERS.length).setValues([row]);
 
-    return {
-      ok: true,
-      record: rowToRecord_(row),
-    };
+    return { ok: true, record: rowToRecord_(row) };
   } finally {
     lock.releaseLock();
   }
@@ -677,7 +560,7 @@ function handleArchiveRecord_(body) {
         if (user.role !== 'admin' && owner !== user.email) {
           throw makeError_('FORBIDDEN', 'You can only archive your own records.');
         }
-        sheet.getRange(r + 1, 18).setValue('ARCHIVED');
+        sheet.getRange(r + 1, 10).setValue('ARCHIVED');
         return { ok: true, submissionId: submissionId };
       }
     }
@@ -688,90 +571,8 @@ function handleArchiveRecord_(body) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Private Drive Attachment Saving                                            */
+/* Users & Settings Handlers                                                  */
 /* -------------------------------------------------------------------------- */
-
-function savePrivateAttachment_(masterFolderId, facilitatorName, recordDate, activityType, fileObj, maxBytes) {
-  if (!masterFolderId) {
-    throw makeError_(
-      'DRIVE_NOT_CONFIGURED',
-      'File uploads are not enabled yet. Set DRIVE_MASTER_FOLDER_ID in the Settings tab, or paste an External Link instead.'
-    );
-  }
-  var fileName = String(fileObj.fileName || 'attachment').replace(/[^\w.\- ]+/g, '_').slice(0, 80);
-  var mimeType = String(fileObj.mimeType || 'application/octet-stream').toLowerCase();
-  var base64Data = String(fileObj.base64Data || '');
-  if (!base64Data) {
-    throw makeError_('VALIDATION_ERROR', 'Empty file data for ' + fileName);
-  }
-
-  var allowed = VV_ALLOWED_MIME_PREFIXES.some(function (prefix) {
-    return mimeType.indexOf(prefix) === 0;
-  });
-  if (!allowed) {
-    throw makeError_('VALIDATION_ERROR', 'Unsupported file type: ' + mimeType);
-  }
-
-  var bytes = Utilities.base64Decode(base64Data);
-  if (bytes.length > maxBytes) {
-    var mb = Math.round(maxBytes / (1024 * 1024));
-    throw makeError_(
-      'FILE_TOO_LARGE',
-      fileName + ' exceeds ' + mb + ' MB. Upload large videos to Google Drive and paste the link in External Link.'
-    );
-  }
-
-  var rootFolder = DriveApp.getFolderById(masterFolderId);
-  var safeFacFolder = sanitizeFolderName_(facilitatorName || 'Facilitator');
-  var facFolder = getOrCreateSubfolder_(rootFolder, safeFacFolder);
-  var dateFolder = getOrCreateSubfolder_(facFolder, recordDate);
-
-  var stamp = Utilities.formatDate(new Date(), VV_TIMEZONE, 'yyyyMMdd_HHmmss');
-  var safeType = sanitizeFolderName_(activityType || 'Record').replace(/\s+/g, '_');
-  var finalName = safeType + '_' + stamp + '_' + fileName;
-
-  var blob = Utilities.newBlob(bytes, mimeType, finalName);
-  var createdFile = dateFolder.createFile(blob);
-  // Deliberately NEVER call setSharing() — files remain private inside the master folder.
-  return createdFile.getUrl();
-}
-
-function getOrCreateSubfolder_(parent, name) {
-  var iter = parent.getFoldersByName(name);
-  if (iter.hasNext()) return iter.next();
-  return parent.createFolder(name);
-}
-
-function sanitizeFolderName_(raw) {
-  return String(raw || 'Item').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Item';
-}
-
-/* -------------------------------------------------------------------------- */
-/* Schools & Users Handlers                                                   */
-/* -------------------------------------------------------------------------- */
-
-function handleListSchools_(body) {
-  verifySession_(body.token);
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(VV_TABS.SCHOOLS);
-  if (!sheet || sheet.getLastRow() < 2) {
-    return { ok: true, schools: [] };
-  }
-  var values = sheet.getDataRange().getValues();
-  var schools = [];
-  for (var r = 1; r < values.length; r++) {
-    var name = String(values[r][1] || '').trim();
-    if (!name) continue;
-    schools.push({
-      udiseCode: String(values[r][0] || '').trim(),
-      schoolName: name,
-      district: String(values[r][2] || '').trim(),
-      schoolType: String(values[r][3] || '').trim(),
-      pinCode: String(values[r][4] || '').trim(),
-    });
-  }
-  return { ok: true, schools: schools };
-}
 
 function handleListUsers_(body) {
   requireAdmin_(body.token);
@@ -843,22 +644,19 @@ function handleUpdateSettings_(body) {
     setupDatabase();
     sheet = ss.getSheetByName(VV_TABS.SETTINGS);
   }
-  var allowedKeys = ['PROGRAMME_NAME', 'DRIVE_MASTER_FOLDER_ID', 'MAX_UPLOAD_MB'];
   var rows = sheet.getDataRange().getValues();
-  for (var k = 0; k < allowedKeys.length; k++) {
-    var key = allowedKeys[k];
-    if (updates[key] === undefined) continue;
-    var val = String(updates[key]).trim();
+  if (updates.PROGRAMME_NAME !== undefined) {
+    var val = String(updates.PROGRAMME_NAME).trim();
     var found = false;
     for (var r = 1; r < rows.length; r++) {
-      if (String(rows[r][0] || '').trim() === key) {
+      if (String(rows[r][0] || '').trim() === 'PROGRAMME_NAME') {
         sheet.getRange(r + 1, 2).setNumberFormat('@').setValue(val);
         found = true;
         break;
       }
     }
     if (!found) {
-      sheet.appendRow([key, val, '']);
+      sheet.appendRow(['PROGRAMME_NAME', val, '']);
     }
   }
   return { ok: true, settings: getSettingsMap_() };
@@ -988,23 +786,9 @@ function getSettingsMap_() {
   return map;
 }
 
-function getDriveMasterFolderId_(settings) {
-  var fromSheet = settings && settings.DRIVE_MASTER_FOLDER_ID ? String(settings.DRIVE_MASTER_FOLDER_ID).trim() : '';
-  if (fromSheet) return parseFolderId_(fromSheet);
-  var fromProps = PropertiesService.getScriptProperties().getProperty('DRIVE_MASTER_FOLDER_ID') || '';
-  return parseFolderId_(fromProps);
-}
-
-function parseFolderId_(input) {
-  var raw = String(input || '').trim();
-  if (!raw) return '';
-  var match = /\/folders\/([a-zA-Z0-9-_]{10,})/.exec(raw);
-  return match && match[1] ? match[1] : raw;
-}
-
 function generateNextSubmissionId_(sheet, recordDate) {
   var compactDate = recordDate.replace(/-/g, '');
-  var prefix = 'VV-' + compactDate + '-';
+  var prefix = 'OMV-' + compactDate + '-';
   var lastRow = sheet.getLastRow();
   var maxSeq = 0;
   if (lastRow >= 2) {
@@ -1023,30 +807,18 @@ function generateNextSubmissionId_(sheet, recordDate) {
 }
 
 function rowToRecord_(row) {
-  var linksRaw = String(row[14] || '').trim();
-  var attachmentLinks = linksRaw
-    ? linksRaw.split(/[\n,]+/).map(function (s) { return s.trim(); }).filter(Boolean)
-    : [];
   return {
     submissionId: String(row[0] || '').trim(),
     recordDate: formatCellDateOnly_(row[1]),
     facilitatorName: String(row[2] || '').trim(),
     facilitatorEmail: normalizeEmail_(row[3]),
     district: String(row[4] || '').trim(),
-    schoolName: String(row[5] || '').trim(),
-    udiseCode: String(row[6] || '').trim(),
-    activityType: String(row[7] || '').trim(),
-    gradeClass: String(row[8] || '').trim(),
-    participants: Number(row[9] || 0),
-    language: String(row[10] || '').trim(),
-    summary: String(row[11] || '').trim(),
-    followUpNeeded: String(row[12] || 'No').trim() === 'Yes' ? 'Yes' : 'No',
-    followUpDetails: String(row[13] || '').trim(),
-    attachmentLinks: attachmentLinks,
-    externalLink: String(row[15] || '').trim(),
-    submittedAtIst: formatCellDate_(row[16]),
-    status: String(row[17] || 'SUBMITTED').trim() || 'SUBMITTED',
-    clientSubmissionKey: String(row[18] || '').trim(),
+    duration: String(row[5] || '').trim() || '00:00',
+    voiceCount: Number(row[6] || 0),
+    remarks: String(row[7] || '').trim(),
+    submittedAtIst: formatCellDate_(row[8]),
+    status: String(row[9] || 'SUBMITTED').trim() || 'SUBMITTED',
+    clientSubmissionKey: String(row[10] || '').trim(),
   };
 }
 

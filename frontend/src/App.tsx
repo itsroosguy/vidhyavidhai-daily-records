@@ -7,10 +7,9 @@ import { AdminDashboardView } from './components/AdminDashboardView';
 import { AdminUsersView } from './components/AdminUsersView';
 import { AdminSetupView } from './components/AdminSetupView';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
-import { SEED_SCHOOLS } from './data/schools';
 import { apiClient } from './services/apiClient';
 import { loadSession, saveSession } from './services/storage';
-import type { DailyRecord, SchoolDirectoryItem, ServerHealth, UserProfile } from './types/domain';
+import type { DailyRecord, ServerHealth, UserProfile } from './types/domain';
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(() => loadSession()?.token ?? null);
@@ -19,7 +18,6 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('form');
   const [records, setRecords] = useState<DailyRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
-  const [schools, setSchools] = useState<SchoolDirectoryItem[]>(SEED_SCHOOLS);
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [pwdDialogOpen, setPwdDialogOpen] = useState(false);
@@ -78,7 +76,6 @@ export const App: React.FC = () => {
           refreshUsers(token);
         }
         refreshRecords(token);
-        apiClient.listSchools(token).then(setSchools).catch(() => {});
       })
       .catch(() => {
         saveSession(null);
@@ -135,8 +132,6 @@ export const App: React.FC = () => {
           <DailyFormView
             token={token}
             user={user}
-            health={health}
-            schools={schools}
             onRecordSubmitted={(rec) => {
               setRecords((prev) => [rec, ...prev.filter((r) => r.submissionId !== rec.submissionId)]);
               refreshHealth();

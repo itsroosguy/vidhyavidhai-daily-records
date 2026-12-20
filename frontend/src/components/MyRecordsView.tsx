@@ -26,21 +26,20 @@ export const MyRecordsView: React.FC<MyRecordsViewProps> = ({
     return records.filter(
       (r) =>
         r.submissionId.toLowerCase().includes(q) ||
-        r.schoolName.toLowerCase().includes(q) ||
         r.district.toLowerCase().includes(q) ||
-        r.activityType.toLowerCase().includes(q) ||
-        r.summary.toLowerCase().includes(q),
+        r.remarks.toLowerCase().includes(q) ||
+        r.recordDate.includes(q),
     );
   }, [records, search]);
 
   return (
-    <div className="w-full max-w-[1000px] mx-auto space-y-4">
+    <div className="w-full max-w-[920px] mx-auto space-y-4">
       <div className="vv-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold text-[#0A1B2C]">My Submissions</h1>
             <p className="text-xs text-[#33475B] mt-0.5">
-              Showing only records submitted under your account ({records.length} total).
+              Showing only your records ({records.length} total).
             </p>
           </div>
           <button type="button" onClick={onRefresh} disabled={loading} className="vv-btn-secondary text-xs py-2 px-3">
@@ -53,7 +52,7 @@ export const MyRecordsView: React.FC<MyRecordsViewProps> = ({
           <Search className="w-4 h-4 text-[#5F7082] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             type="search"
-            placeholder="Search school, date, ID, or notes..."
+            placeholder="Search date, district, ID, or remarks..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="vv-input pl-10"
@@ -69,11 +68,11 @@ export const MyRecordsView: React.FC<MyRecordsViewProps> = ({
             <table className="vv-table">
               <thead>
                 <tr>
-                  <th>ID & Date</th>
-                  <th>School</th>
-                  <th>Activity</th>
-                  <th>Participants</th>
-                  <th>Follow-up</th>
+                  <th>Date & ID</th>
+                  <th>District</th>
+                  <th>Duration</th>
+                  <th>Voice Recordings</th>
+                  <th>Remarks</th>
                 </tr>
               </thead>
               <tbody>
@@ -84,23 +83,14 @@ export const MyRecordsView: React.FC<MyRecordsViewProps> = ({
                     className="cursor-pointer"
                   >
                     <th>
-                      <div className="font-semibold text-[#006BB8] vv-num text-xs">{rec.submissionId}</div>
-                      <div className="text-xs text-[#33475B] font-normal">{formatShortDate(rec.recordDate)}</div>
+                      <div className="font-semibold text-[#0A1B2C] text-xs">{formatShortDate(rec.recordDate)}</div>
+                      <div className="text-[11px] font-medium text-[#006BB8] vv-num">{rec.submissionId}</div>
                     </th>
-                    <td data-label="School">
-                      <div className="font-medium text-[#0A1B2C]">{rec.schoolName}</div>
-                      <div className="text-xs text-[#33475B]">{rec.district}</div>
-                    </td>
-                    <td data-label="Activity">{rec.activityType}</td>
-                    <td data-label="Participants" className="vv-num font-medium">{rec.participants}</td>
-                    <td data-label="Follow-up">
-                      {rec.followUpNeeded === 'Yes' ? (
-                        <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-[#FFFBEB] border border-[#B45309]/30 text-[#B45309]">
-                          Yes
-                        </span>
-                      ) : (
-                        <span className="text-xs text-[#33475B]">No</span>
-                      )}
+                    <td data-label="District">{rec.district}</td>
+                    <td data-label="Duration" className="vv-num font-medium">{rec.duration}</td>
+                    <td data-label="Recordings" className="vv-num font-semibold">{rec.voiceCount}</td>
+                    <td data-label="Remarks" className="text-xs text-[#33475B] max-w-[240px] truncate">
+                      {rec.remarks || '—'}
                     </td>
                   </tr>
                 ))}
