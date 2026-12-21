@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ClipboardEdit,
+  ExternalLink,
   FileSpreadsheet,
   KeyRound,
   ListChecks,
@@ -11,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import vidhyaVidhaiMark from '../assets/vidhya-vidhai-mark.png';
+import { GOOGLE_SHEET_RECORDS_URL } from '../config/defaults';
 import type { ServerHealth, UserProfile } from '../types/domain';
 
 export type ActiveTab = 'form' | 'my_records' | 'admin_records' | 'admin_users' | 'admin_setup';
@@ -91,7 +93,19 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <a
+              href={GOOGLE_SHEET_RECORDS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1EA7FF] hover:bg-[#0D94EC] text-[#0A1B2C] hover:text-white text-xs font-semibold py-2 px-3.5 shadow-sm transition-colors"
+            >
+              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+              <span>View Report</span>
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+          )}
           <button
             type="button"
             onClick={onOpenPasswordDialog}

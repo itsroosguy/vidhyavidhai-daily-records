@@ -1,5 +1,7 @@
 export const PROGRAMME_NAME = 'One Millennials Voice · Daily Records';
 export const PROGRAMME_TIMEZONE = 'Asia/Kolkata';
+export const GOOGLE_SHEET_RECORDS_URL =
+  'https://docs.google.com/spreadsheets/d/10ovTU2TAQTcTq5Z775V5R1AvddxddljhEMxHWBP6Aqc/edit#gid=1997482599';
 
 export const DISTRICT_OPTIONS = [
   'Nagapattinam',

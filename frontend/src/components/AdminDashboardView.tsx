@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FolderOpen, RefreshCw, Search } from 'lucide-react';
-import { DISTRICT_OPTIONS } from '../config/defaults';
+import { Download, ExternalLink, FileSpreadsheet, FolderOpen, RefreshCw, Search } from 'lucide-react';
+import { DISTRICT_OPTIONS, GOOGLE_SHEET_RECORDS_URL } from '../config/defaults';
 import type { DailyRecord, RecordFilters } from '../types/domain';
 import { downloadCsvExport, downloadExcelExport } from '../services/exportService';
 import { formatShortDate, getMonthStartIstISO, getTodayIstISO, shiftIsoDate } from '../utils/date';
@@ -107,6 +107,43 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   return (
     <div className="w-full max-w-[1120px] mx-auto space-y-5">
+      {/* High-visibility Live Report Spotlight */}
+      <div className="rounded-2xl bg-[#0A1B2C] text-[#FAF8F2] p-5 sm:p-6 shadow-[0_14px_34px_rgba(10,27,44,0.16)] border border-[#1EA7FF]/35 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5">
+          <span className="w-11 h-11 rounded-xl bg-[#1EA7FF]/18 border border-[#1EA7FF]/45 flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5 text-[#1EA7FF]" aria-hidden="true" />
+          </span>
+          <div>
+            <h1 className="text-lg sm:text-xl font-semibold text-white">Live Voice Records Report</h1>
+            <p className="text-xs sm:text-sm text-[#CBD5E1] mt-0.5 vv-num">
+              <strong className="text-white">{records.length}</strong> total submission(s) saved in Google Sheets ·{' '}
+              <strong className="text-[#7DD3FC]">{kpis.totalVoice}</strong> voice recordings ({kpis.totalDuration}) in selected filter
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <a
+            href={GOOGLE_SHEET_RECORDS_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-[#F5F2E9] text-[#0A1B2C] text-sm font-semibold py-2.5 px-4 transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[#047857]" aria-hidden="true" />
+            Open Google Sheet
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </a>
+          <button
+            type="button"
+            onClick={handleExcelExport}
+            disabled={exporting || filtered.length === 0}
+            className="vv-btn-accent text-sm py-2.5 px-4 disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            {exporting ? 'Preparing...' : `Download Excel (${filtered.length})`}
+          </button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           { label: 'Voice Recordings', value: kpis.totalVoice, sub: 'total collected' },
@@ -126,9 +163,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       <div className="vv-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold text-[#0A1B2C]">All Voice Records & Excel Export</h1>
+            <h2 className="text-lg font-semibold text-[#0A1B2C]">Filter & Browse Entries</h2>
             <p className="text-xs text-[#33475B] mt-0.5">
-              Live Google Sheet data. Export formatted Excel (.xlsx) with daily, district, and facilitator totals.
+              Use the quick dates or dropdowns below — Excel & CSV downloads match your current filters.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -144,15 +181,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               CSV
-            </button>
-            <button
-              type="button"
-              onClick={handleExcelExport}
-              disabled={exporting || filtered.length === 0}
-              className="vv-btn-accent text-xs py-2 px-4"
-            >
-              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-              {exporting ? 'Preparing...' : `Export Excel (${filtered.length})`}
             </button>
           </div>
         </div>
