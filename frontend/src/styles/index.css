@@ -93,7 +93,8 @@
     box-shadow: 0 0 0 3px rgba(30, 167, 255, 0.2);
   }
 
-  .vv-input:read-only {
+  input.vv-input:read-only,
+  textarea.vv-input:read-only {
     background-color: var(--vv-bg-readonly);
     color: var(--vv-text-secondary);
   }

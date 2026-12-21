@@ -77,6 +77,27 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     }
   };
 
+  const handleToggleRole = async (u: UserProfile) => {
+    const nextRole = u.role === 'admin' ? 'facilitator' : 'admin';
+    if (!window.confirm(`Change ${u.name}'s role to ${nextRole === 'admin' ? 'Admin' : 'Facilitator'}?`)) {
+      return;
+    }
+    setMessage('');
+    setError('');
+    try {
+      await apiClient.upsertUser(token, {
+        email: u.email,
+        name: u.name,
+        role: nextRole,
+        active: u.active,
+      });
+      setMessage(`${u.name} is now ${nextRole === 'admin' ? 'Admin' : 'Facilitator'}.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change user role.');
+    }
+  };
+
   const handleToggleActive = async (u: UserProfile) => {
     setMessage('');
     setError('');
@@ -191,16 +212,32 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="usr-role" className="block text-xs font-medium text-[#243647] mb-1">Role</label>
-              <select
-                id="usr-role"
-                value={role}
-                onChange={(e) => setRole(e.target.value as 'admin' | 'facilitator')}
-                className="vv-input py-2 text-sm"
+              <span className="block text-xs font-medium text-[#243647] mb-1">Role</span>
+              <div
+                role="radiogroup"
+                aria-label="User role"
+                className="grid grid-cols-2 gap-1 rounded-xl border border-[#C7BEA7] bg-[#F5F2E9] p-1"
               >
-                <option value="facilitator">Facilitator</option>
-                <option value="admin">Admin</option>
-              </select>
+                {([
+                  { id: 'facilitator', label: 'Facilitator' },
+                  { id: 'admin', label: 'Admin' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={role === opt.id}
+                    onClick={() => setRole(opt.id)}
+                    className={`rounded-lg py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                      role === opt.id
+                        ? 'bg-[#0A1B2C] text-[#FAF8F2] shadow-sm'
+                        : 'text-[#243647] hover:bg-white/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           <div>
@@ -362,6 +399,13 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                   </td>
                   <td data-label="Actions">
                     <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRole(u)}
+                        className="px-2.5 py-1 rounded-lg border border-[#0284C7]/40 bg-[#E8F6FF] text-[#006BB8] text-xs font-medium hover:bg-[#D5EEFF] cursor-pointer"
+                      >
+                        {u.role === 'admin' ? 'Make Facilitator' : 'Make Admin'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleEditDriveLink(u)}
