@@ -80,6 +80,11 @@ var VV_USER_HEADERS = [
 
 var VV_SETTINGS_HEADERS = ['Key', 'Value', 'Description'];
 
+// Immutable Super Admin SHA-256 email hash (keeps personal email out of public repo).
+var VV_PROTECTED_SUPER_ADMIN_HASHES = [
+  '73b3a25464eeeb9ebc7f29514d2843854cfc55dc6b060458f8d1a060ef6e3fbe',
+];
+
 var VV_ALLOWED_EXTENSIONS = [
   'mp3', 'm4a', 'wav', 'ogg', 'opus', 'aac', '3gp', 'amr', 'wma', 'flac', 'webm',
   'mp4', 'mov', 'mkv', 'avi',
@@ -273,6 +278,14 @@ function hashPassword_(password, saltHex) {
     digest = bytesToHex_(sig);
   }
   return digest;
+}
+
+function isProtectedSuperAdmin_(email) {
+  var norm = normalizeEmail_(email);
+  if (!norm) return false;
+  var digestBytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, norm, Utilities.Charset.UTF_8);
+  var hex = bytesToHex_(digestBytes);
+  return VV_PROTECTED_SUPER_ADMIN_HASHES.indexOf(hex) !== -1;
 }
 
 function constantTimeEquals_(a, b) {
@@ -708,7 +721,7 @@ function handleListUsers_(body) {
 }
 
 function handleUpsertUser_(body) {
-  requireAdmin_(body.token);
+  var actor = requireAdmin_(body.token);
   var email = normalizeEmail_(body.email);
   var name = String(body.name || '').trim();
   var role = String(body.role || 'facilitator').trim() === 'admin' ? 'admin' : 'facilitator';
@@ -727,6 +740,21 @@ function handleUpsertUser_(body) {
   }
   if (driveFolderUrl && !parseFolderId_(driveFolderUrl)) {
     throw makeError_('VALIDATION_ERROR', 'Enter a valid Google Drive folder URL or ID.');
+  }
+
+  // Immutable Super Admin lock: no one can demote, disable, or reset her password.
+  if (isProtectedSuperAdmin_(email)) {
+    if (role !== 'admin') {
+      throw makeError_('FORBIDDEN', 'Super Admin role cannot be changed or removed.');
+    }
+    if (!active) {
+      throw makeError_('FORBIDDEN', 'Super Admin account cannot be disabled.');
+    }
+    if (password && actor.email !== email) {
+      throw makeError_('FORBIDDEN', 'Only the Super Admin can change her own password.');
+    }
+    role = 'admin';
+    active = true;
   }
 
   var user = upsertUserInternal_(email, name, role, active, password, driveFolderUrl);
@@ -828,12 +856,14 @@ function readUsers_() {
     var email = normalizeEmail_(values[r][0]);
     if (!email) continue;
     var activeRaw = String(values[r][3] === '' ? 'TRUE' : values[r][3]).toUpperCase();
+    var isSuper = isProtectedSuperAdmin_(email);
     users.push({
       rowIndex: r + 1,
       email: email,
       name: String(values[r][1] || '').trim(),
-      role: String(values[r][2] || 'facilitator').trim().toLowerCase() === 'admin' ? 'admin' : 'facilitator',
-      active: activeRaw !== 'FALSE' && activeRaw !== 'NO' && activeRaw !== '0',
+      role: isSuper ? 'admin' : (String(values[r][2] || 'facilitator').trim().toLowerCase() === 'admin' ? 'admin' : 'facilitator'),
+      active: isSuper ? true : (activeRaw !== 'FALSE' && activeRaw !== 'NO' && activeRaw !== '0'),
+      isSuperAdmin: isSuper,
       salt: String(values[r][4] || '').trim(),
       passwordHash: String(values[r][5] || '').trim(),
       createdAt: formatCellDate_(values[r][6]),
@@ -921,11 +951,13 @@ function updateUserLastLogin_(email) {
 }
 
 function publicUser_(u) {
+  var isSuper = Boolean(u.isSuperAdmin || isProtectedSuperAdmin_(u.email));
   return {
     email: u.email,
     name: u.name,
-    role: u.role,
-    active: u.active,
+    role: isSuper ? 'admin' : u.role,
+    active: isSuper ? true : u.active,
+    isSuperAdmin: isSuper,
     hasPassword: Boolean(u.passwordHash),
     driveFolderUrl: u.driveFolderUrl || '',
     createdAt: u.createdAt || '',

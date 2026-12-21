@@ -5,6 +5,7 @@ export interface UserProfile {
   name: string;
   role: UserRole;
   active: boolean;
+  isSuperAdmin?: boolean;
   hasPassword?: boolean;
   driveFolderUrl?: string;
   createdAt?: string;

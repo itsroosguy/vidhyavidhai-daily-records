@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen, RefreshCw, UserPlus, Users } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen, Lock, RefreshCw, UserPlus, Users } from 'lucide-react';
 import type { UserProfile } from '../types/domain';
 import { apiClient } from '../services/apiClient';
 
@@ -372,9 +372,16 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                     <div className="text-xs font-normal text-[#33475B]">{u.email}</div>
                   </th>
                   <td data-label="Role">
-                    <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${u.role === 'admin' ? 'bg-[#E8F6FF] text-[#006BB8]' : 'bg-[#F5F2E9] text-[#243647]'}`}>
-                      {u.role}
-                    </span>
+                    {u.isSuperAdmin ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#0A1B2C] text-[#FAF8F2]">
+                        <Lock className="w-3 h-3 text-[#1EA7FF]" aria-hidden="true" />
+                        Super Admin
+                      </span>
+                    ) : (
+                      <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${u.role === 'admin' ? 'bg-[#E8F6FF] text-[#006BB8]' : 'bg-[#F5F2E9] text-[#243647]'}`}>
+                        {u.role}
+                      </span>
+                    )}
                   </td>
                   <td data-label="Drive Folder">
                     {u.driveFolderUrl ? (
@@ -398,35 +405,53 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
                     </span>
                   </td>
                   <td data-label="Actions">
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRole(u)}
-                        className="px-2.5 py-1 rounded-lg border border-[#0284C7]/40 bg-[#E8F6FF] text-[#006BB8] text-xs font-medium hover:bg-[#D5EEFF] cursor-pointer"
-                      >
-                        {u.role === 'admin' ? 'Make Facilitator' : 'Make Admin'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEditDriveLink(u)}
-                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#E8F6FF] cursor-pointer"
-                      >
-                        Drive link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleResetPassword(u)}
-                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
-                      >
-                        Reset pwd
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(u)}
-                        className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
-                      >
-                        {u.active ? 'Disable' : 'Enable'}
-                      </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {u.isSuperAdmin ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F5F2E9] border border-[#DFD7C2] text-[11px] font-medium text-[#33475B]">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            Protected
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleEditDriveLink(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#E8F6FF] cursor-pointer"
+                          >
+                            Drive link
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRole(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#0284C7]/40 bg-[#E8F6FF] text-[#006BB8] text-xs font-medium hover:bg-[#D5EEFF] cursor-pointer"
+                          >
+                            {u.role === 'admin' ? 'Make Facilitator' : 'Make Admin'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditDriveLink(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#E8F6FF] cursor-pointer"
+                          >
+                            Drive link
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleResetPassword(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
+                          >
+                            Reset pwd
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#C7BEA7] bg-white text-xs font-medium hover:bg-[#F5F2E9] cursor-pointer"
+                          >
+                            {u.active ? 'Disable' : 'Enable'}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

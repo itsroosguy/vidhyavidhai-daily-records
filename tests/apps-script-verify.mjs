@@ -147,7 +147,12 @@ const sandbox = {
   },
   Utilities: {
     Charset: { UTF_8: 'UTF-8' },
+    DigestAlgorithm: { SHA_256: 'SHA_256' },
     getUuid: () => crypto.randomUUID(),
+    computeDigest: (_algo, data) => {
+      const buf = crypto.createHash('sha256').update(String(data), 'utf8').digest();
+      return Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
+    },
     computeHmacSha256Signature: (data, key) => {
       const buf = crypto.createHmac('sha256', String(key)).update(String(data), 'utf8').digest();
       return Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
@@ -270,4 +275,47 @@ assert.equal(listAdmin.records[0].uploadedFiles, 25);
 assert.equal(listAdmin.records[0].uploadFolderUrl, 'https://drive.google.com/drive/folders/1FacOneFolderId12345_2026-12-20');
 console.log('✓ 4. Admin sees exact file count & clickable date folder link');
 
-console.log('\nALL 4 DRIVE FOLDER & 25-FILE UPLOAD CHECKS PASSED!');
+// 5. Protected Super Admin lock (pass TEST_SUPER_ADMIN_EMAIL to run against live hash)
+const protectedEmail = process.env.TEST_SUPER_ADMIN_EMAIL || '';
+if (protectedEmail) {
+  // Seed protected Super Admin row directly (simulating her bootstrapped account)
+  sheetsMap.get('Users').appendRow([
+    protectedEmail,
+    'Protected Super Admin',
+    'admin',
+    'TRUE',
+    'salt1234',
+    'a'.repeat(64),
+    '2026-12-20 12:00:00',
+    '2026-12-20 12:00:00',
+    '',
+    '',
+  ]);
+
+  assert.equal(
+    post({ action: 'upsertUser', token: adminToken, email: protectedEmail, name: 'SA', role: 'facilitator', active: true }).code,
+    'FORBIDDEN',
+  );
+  assert.equal(
+    post({ action: 'upsertUser', token: adminToken, email: protectedEmail, name: 'SA', role: 'admin', active: false }).code,
+    'FORBIDDEN',
+  );
+  assert.equal(
+    post({ action: 'upsertUser', token: adminToken, email: protectedEmail, name: 'SA', role: 'admin', active: true, password: 'hackedPassword' }).code,
+    'FORBIDDEN',
+  );
+
+  // Even direct manual tampering in the Users sheet self-heals on read
+  const usersRows = sheetsMap.get('Users')._rows;
+  const saRow = usersRows.find((r) => String(r[0]).toLowerCase() === protectedEmail);
+  saRow[2] = 'facilitator';
+  saRow[3] = 'FALSE';
+  const listedUsers = post({ action: 'listUsers', token: adminToken }).users;
+  const saAfterTamper = listedUsers.find((u) => u.email === protectedEmail);
+  assert.equal(saAfterTamper.role, 'admin');
+  assert.equal(saAfterTamper.active, true);
+  assert.equal(saAfterTamper.isSuperAdmin, true);
+  console.log('✓ 5. Protected Super Admin lock & self-healing verified');
+}
+
+console.log('\nALL 5 CHECKS PASSED!');

@@ -70,6 +70,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </div>
             <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-[#33475B]">
               <span className="truncate font-medium">{user.name}</span>
+              {user.isSuperAdmin && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#0A1B2C] text-[#FAF8F2]">
+                  Super Admin
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium border ${
                   isLive
